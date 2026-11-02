@@ -1,0 +1,10 @@
+.DS_Store
+xcuserdata/
+*.xcuserstate
+build/
+DerivedData/
+# personal data and large scratch files
+backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

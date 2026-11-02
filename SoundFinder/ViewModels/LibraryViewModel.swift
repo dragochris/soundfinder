@@ -1,0 +1,2020 @@
+import AppKit
+import Foundation
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The reference for Find Similar: a library sound or a file dropped from Finder.
+struct SimilarSource {
+    let title: String
+    let vector: [Float]
+}
+
+/// A one-line text question shown as an alert (naming a playlist, tag or preset).
+enum TextPrompt: Identifiable {
+    case renameTag(Tag)
+    case savePreset
+    case newPlaylist(addingSoundIDs: [Int64])
+    case renamePlaylist(PlaylistInfo)
+    case renameFolder(FolderNode, current: String)
+
+    var id: String {
+        switch self {
+        case .renameTag(let tag): return "renameTag-\(tag.id)"
+        case .savePreset: return "savePreset"
+        case .newPlaylist: return "newPlaylist"
+        case .renamePlaylist(let playlist): return "renamePlaylist-\(playlist.id)"
+        case .renameFolder(let node, _): return "renameFolder-\(node.id)"
+        }
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .renameTag: return "Rename Tag"
+        case .savePreset: return "Save Filter Preset"
+        case .newPlaylist: return "New List"
+        case .renamePlaylist: return "Rename List"
+        case .renameFolder: return "Rename Folder"
+        }
+    }
+
+    var confirmTitle: LocalizedStringKey {
+        switch self {
+        case .renameTag, .renamePlaylist, .renameFolder: return "Rename"
+        case .savePreset: return "Save"
+        case .newPlaylist: return "Create"
+        }
+    }
+
+    var message: LocalizedStringKey? {
+        switch self {
+        case .savePreset:
+            return "Saves the ticked libraries, tag and category filters and the Starred switch."
+        case .newPlaylist(let ids) where !ids.isEmpty:
+            return "The selected sounds will be added to it."
+        case .renameTag:
+            return "Use “/” to put it inside another tag, as in “Ambience/Rain”. Tags inside it move along."
+        case .renameFolder:
+            return "Only SoundFinder shows this name; the folder on disk keeps its own. Leave it empty to go back to it."
+        default:
+            return nil
+        }
+    }
+
+    var initialText: String {
+        switch self {
+        case .renameTag(let tag): return tag.name
+        case .renamePlaylist(let playlist): return playlist.name
+        case .renameFolder(_, let current): return current
+        default: return ""
+        }
+    }
+}
+
+/// UI state for the library: search text, filters, results and scan progress.
+@Observable
+final class LibraryViewModel {
+    var query = ""
+    private(set) var sounds: [Sound] = []
+    private(set) var totalCount = 0
+    private(set) var isScanning = false
+    var errorMessage: String? {
+        didSet {
+            // Every error shown also goes to the log (Window ▸ Log), so it can be found later.
+            if let errorMessage, errorMessage != oldValue {
+                _ = try? repository?.log("error", errorMessage, isError: true)
+            }
+        }
+    }
+
+    /// A corrected query offered when a search finds nothing ("Did you mean…").
+    private(set) var suggestion: String?
+    private(set) var recentSearches: [String] = []
+
+    // Libraries, tags and categories
+    private(set) var libraries: [LibraryInfo] = []
+    private(set) var disabledLibraries: Set<String> = []
+    private(set) var starredOnly = false
+    private(set) var tags: [Tag] = []
+    private(set) var categories: [SoundCategory] = []
+    private(set) var tagsBySound: [Int64: [Tag]] = [:]
+    private(set) var categoriesBySound: [Int64: [SoundCategory]] = [:]
+    private(set) var selectedTagIDs: Set<Int64> = []
+    private(set) var selectedCategoryIDs: Set<Int64> = []
+    private(set) var presets: [FilterPreset] = []
+    private(set) var playlists: [PlaylistInfo] = []
+    private(set) var selectedPlaylistID: Int64?
+    private(set) var showHidden = false
+    private(set) var hiddenCount = 0
+    /// Lists only sounds whose file is no longer where it was (see `Sound.missing`).
+    private(set) var showMissing = false
+    private(set) var missingCount = 0
+    private(set) var starredCount = 0
+    /// Library Health: new and changed sounds since the changes were last marked as seen.
+    private(set) var newSinceSeen = 0
+    private(set) var changedSinceSeen = 0
+    /// What the last check of every folder found (at launch, or Rescan).
+    private(set) var lastCheck: LibraryCheck?
+    /// Library Health's "Show": only the sounds added, or changed, since the changes were last seen.
+    private(set) var changeFilter: ChangeFilter?
+    /// The Library Health window is open.
+    var isShowingHealth = false
+    /// The websites under Online in the sidebar (Freesound is always first).
+    var onlineLibraries: [OnlineLibrary] = OnlineLibraries.load()
+    /// The online library shown instead of the sound list.
+    var onlineLibrary: OnlineLibrary?
+    /// Adding an online library, or changing one (its name and address).
+    var editingOnlineLibrary: OnlineLibrary?
+    var isShowingFreesoundSettings = false
+    var isConnectingSharedLibrary = false
+    /// The bench (sounds to look at before keeping them) is shown instead of the list.
+    var isShowingBench = false
+    var benchEntries: [BenchEntry] = []
+    /// Sounds on the bench not decided yet (the sidebar's counter).
+    var benchCount = 0
+    /// What the check found in each bench sound, once looked at.
+    var benchChecks: [Int64: BenchCheck] = [:]
+    var benchRegions: [Int64: [SoundRegion]] = [:]
+    var isPrintingBench = false
+    /// What this catalogue shares with friends, and the server that answers them while the app is open.
+    var shareSettings = ShareSettings()
+    /// Why sharing is not working (the port is taken…), nil when it is fine or off.
+    var shareProblem: String?
+    @ObservationIgnored let shareServer = ShareServer()
+    /// What a search for missing files found, waiting to be confirmed.
+    var missingSearch: MissingSearch?
+    /// The same Music track in several files, best copy first; nil while the window is closed.
+    var duplicates: [[Sound]]?
+    private(set) var isFindingDuplicates = false
+    /// Sounds added in the last week (what Recently Added shows).
+    private(set) var recentCount = 0
+    /// Only the sounds inside one folder (chosen from the path bar).
+    private(set) var folderFilter: FolderFilter?
+    /// Only sounds added in the last week.
+    private(set) var showRecents = false
+    /// Path of every scanned folder by id, for the path bar.
+    private(set) var rootPaths: [Int64: String] = [:]
+    /// Audio applications found on this Mac (for "Open in").
+    private(set) var dawApps: [DAWApp] = []
+
+    // Find Similar and background audio analysis
+    private(set) var similarSource: SimilarSource?
+    /// Match percentage (0...100) of each sound against the Find Similar reference.
+    private(set) var similarityScores: [Int64: Int] = [:]
+    private(set) var isAnalyzing = false
+    /// The user paused the background analysis; it carries on from where it was when resumed.
+    private(set) var isAnalysisPaused = false
+    /// Set when a folder was chosen: the import sheet shows it.
+    var importPlan: ImportPlan?
+    private(set) var isPreparingImport = false
+    private(set) var isEmbedding = false
+    /// The jobs running now (scanning, analysing…), oldest first, and the last one to finish: the status bar
+    /// shows the newest running one with its progress, and for a while how long the last one took.
+    private(set) var activities: [Activity] = []
+    private(set) var lastActivity: Activity?
+    @ObservationIgnored private var lastActivityTimer: Task<Void, Never>?
+    /// Set to ask the user for a name; the app shows one alert for whichever prompt is set.
+    var prompt: TextPrompt?
+    /// The sound whose metadata editor is open.
+    var editingMetadata: Sound?
+    /// Set to ask "Remove Missing Files?"; the app shows one confirmation for it.
+    var isConfirmingRemoveMissing = false
+    /// Proposals waiting for a decision, and whether their window is open.
+    private(set) var pendingSuggestionCount = 0
+    /// The Review window is open.
+    var isShowingReview = false
+    /// Only the sounds a group of proposals is about.
+    private(set) var suggestionFilter: SuggestionKey?
+    /// The last change that can be undone, for the Edit menu.
+    private(set) var undoableSummary: String?
+    /// Bumped on every logged operation, so the Log window reloads.
+    private(set) var logVersion = 0
+    /// The catalogue file that is open.
+    private(set) var catalogueURL: URL?
+    /// The sound the main window's player shows (the only one selected), for the mini player.
+    var focusedSoundID: Int64?
+    /// Selects the sound `offset` rows away from the given one (or from the selection) in the list as it is
+    /// shown, and returns it. Set by the list; used by the mini player's previous and next.
+    @ObservationIgnored var stepSelection: ((_ from: Int64?, _ offset: Int) -> Sound?)?
+
+    /// Only sounds of this type (the type items of the sidebar).
+    private(set) var kindFilter: SoundKind?
+    /// Visible sounds of each type ('' = not classified).
+    private(set) var kindCounts: [String: Int] = [:]
+    /// Visible sounds directly in each folder, and what the user gave folders (type, name, icon).
+    private(set) var folderCounts: [FolderCount] = [] {
+        didSet { rebuildFolderTrees() }
+    }
+    /// The sidebar's folder trees, one per scanned folder, in the order they were added. Built when the counts
+    /// or the folders change, not each time the sidebar is drawn.
+    private(set) var folderTrees: [FolderNode] = []
+    private(set) var folderEntries: [FolderEntry] = []
+    /// Where each scanned folder lives.
+    private(set) var volumes: [Int64: VolumeKind] = [:]
+    /// Narrowing picked in the filter bar, applied to the search results in memory.
+    private(set) var facetSelection = FacetSelection()
+    /// Values of each facet among the results, with how many sounds have each; filled while the bar is shown.
+    private(set) var facetCounts: [Facet: [FacetCount]] = [:]
+    /// The list open in the editor (name and rules; a new one has no id).
+    var editingList: ListDraft?
+    /// Sounds about to be exported (the export sheet is open).
+    var exportRequest: ExportRequest?
+    /// The quick tag sheet is open (⌘T in the list), for these sounds.
+    var taggingSounds: [Sound]?
+    /// The rename sheet is open, for these sounds.
+    var renamingSounds: [Sound]?
+    /// The mixdown and binaural sheet is open, for this sound.
+    var spatialSound: Sound?
+    /// The stems sheet is open, for this sound.
+    var stemsSound: Sound?
+    /// The edit sheet is open, for this sound.
+    var editingSound: Sound?
+    /// Changes when an edit is saved or undone, so the player reloads what it shows.
+    var editRevision = 0
+    /// The results before the filter bar's facets narrow them; nil while no facet is picked (then `sounds` is it).
+    @ObservationIgnored private var unfacetedSounds: [Sound]?
+    @ObservationIgnored private var facetTask: Task<Void, Never>?
+    /// Where each listed sound is in `sounds`, so a selection is found without scanning 100 000 rows.
+    @ObservationIgnored private(set) var soundIndex: [Int64: Int] = [:]
+    /// Changes whenever the list, or what its cells show (tags, categories, scores), changed.
+    private(set) var listRevision = 0
+    /// Changes when sounds already listed were edited in place (the list itself is the same).
+    private(set) var patchRevision = 0
+    /// A refresh is running on the reader thread.
+    private(set) var isRefreshing = false
+    @ObservationIgnored private var reader: ListReader?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshGeneration = 0
+    @ObservationIgnored private var catalogRevision = 0
+    /// The filter bar asks for counts only while it is visible.
+    @ObservationIgnored var wantsFacetCounts = false { didSet { if wantsFacetCounts && !oldValue { updateFacetCounts() } } }
+
+    @ObservationIgnored private(set) var repository: SoundRepository?
+    @ObservationIgnored private var indexer: LibraryIndexer?
+    @ObservationIgnored private let thesaurus: Thesaurus?
+    @ObservationIgnored private var similarityIndex: SimilarityIndex?
+    @ObservationIgnored private var textEmbedder: TextEmbedder?
+    @ObservationIgnored private var embeddingIndex: [TextEmbedder.Language: [NaturalLanguageRanker.Document]] = [:]
+
+    init() {
+        thesaurus = Bundle.main.url(forResource: "thesaurus", withExtension: "json").flatMap(Thesaurus.init(url:))
+        dawApps = DAWLauncher.installed()
+        ProcessedFiles.removeOldFiles()
+        AppPaths.migrateLegacyDefaults()
+        let defaults = UserDefaults.standard
+        recentSearches = defaults.stringArray(forKey: Prefs.recentSearches) ?? []
+        do {
+            try connect(to: try AppPaths.catalogueURL())
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Catalogues
+
+    private func connect(to url: URL) throws {
+        let repository = SoundRepository(db: try DatabaseManager(url: url))
+        self.repository = repository
+        // Its own connection: searching a big library must not stall the main thread (a failure falls back to it).
+        reader = try? ListReader(url: url)
+        indexer = LibraryIndexer(repository: repository)
+        AudioPlayer.shared.mixdowns = (try? repository.mixdowns()) ?? [:]
+        AudioPlayer.shared.edits = (try? repository.edits()) ?? [:]
+        catalogueURL = url
+        loadSharing()
+        loadBench()
+        // Library keys are "<root id>|<name>", which only mean something inside one catalogue.
+        disabledLibraries = Set(UserDefaults.standard.stringArray(forKey: disabledLibrariesKey) ?? [])
+        similarityIndex = nil
+        embeddingIndex = [:]
+        markCatalogChanged()
+        refresh()
+        updateWatcher()
+    }
+
+    /// Where the switched-off libraries of the open catalogue are remembered: the default catalogue keeps
+    /// the original key, every other catalogue (and a throw-away one) has its own.
+    private var disabledLibrariesKey: String {
+        guard let catalogueURL else { return Prefs.disabledLibraries }
+        let isTestFolder = !(ProcessInfo.processInfo.environment["SOUNDFINDER_DATA_DIR"] ?? "").isEmpty
+        if !isTestFolder, catalogueURL == (try? AppPaths.databaseURL()) { return Prefs.disabledLibraries }
+        return Prefs.disabledLibraries + "|" + catalogueURL.path
+    }
+
+    /// "Library" for the default catalogue, else the catalogue file's name.
+    var catalogueName: String {
+        guard let catalogueURL else { return "Library" }
+        if catalogueURL.standardizedFileURL == (try? AppPaths.databaseURL())?.standardizedFileURL { return "Library" }
+        return catalogueURL.deletingPathExtension().lastPathComponent
+    }
+
+    var recentCatalogues: [URL] { AppPaths.recentCatalogues.filter { $0 != catalogueURL } }
+
+    /// Closes the current catalogue and opens `url` (created when it does not exist yet).
+    func openCatalogue(_ url: URL) {
+        guard url != catalogueURL else { return }
+        AudioPlayer.shared.stop()
+        PlayerDisplay.shared.clear()
+        query = ""
+        clearFilters()
+        do {
+            try connect(to: url)
+            AppPaths.rememberCatalogue(url)
+            record("catalogue", "Opened catalogue “\(catalogueName)”")
+        } catch {
+            errorMessage = String(localized: "Could not open the catalogue: \(error.localizedDescription)")
+        }
+        Task { await rescanAll(requested: false) }
+    }
+
+    func openDefaultCatalogue() {
+        if let url = try? AppPaths.databaseURL() { openCatalogue(url) }
+    }
+
+    /// File ▸ New Catalogue…: an empty catalogue in a file the user names.
+    func newCatalogue() {
+        let panel = NSSavePanel()
+        panel.title = "New Catalogue"
+        panel.prompt = "Create"
+        panel.nameFieldStringValue = "Sounds.sfcatalog"
+        panel.allowedContentTypes = [Self.catalogueType]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? FileManager.default.removeItem(at: url)
+        openCatalogue(url)
+    }
+
+    /// File ▸ Open Catalogue…
+    func chooseCatalogue() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Catalogue"
+        panel.allowedContentTypes = [Self.catalogueType, .database]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openCatalogue(url)
+    }
+
+    static let catalogueType = UTType(filenameExtension: "sfcatalog", conformingTo: .database) ?? .database
+
+    // MARK: - Log and undo
+
+    /// Writes an operation to the log; with `undo` it can be reversed from the Edit menu or the Log window.
+    func record(_ kind: String, _ summary: String, undo: UndoAction? = nil) {
+        _ = try? repository?.log(kind, summary, undo: undo)
+        logVersion += 1
+        undoableSummary = (try? repository?.lastUndoableOperation())??.summary
+    }
+
+    func operations(errorsOnly: Bool) -> [OperationEntry] {
+        (try? repository?.operations(errorsOnly: errorsOnly)) ?? []
+    }
+
+    /// Edit ▸ Undo: reverses the most recent operation that can be.
+    func undoLast() {
+        guard let repository, let last = try? repository.lastUndoableOperation() else { return }
+        undo(last)
+    }
+
+    func undo(_ entry: OperationEntry) {
+        guard let repository else { return }
+        perform {
+            if try repository.undoOperation(entry.id) {
+                _ = try repository.log("undo", "Undone: \(entry.summary)")
+            }
+        }
+        // an undone edit: the player follows what the catalogue says now
+        AudioPlayer.shared.edits = (try? repository.edits()) ?? [:]
+        editRevision &+= 1
+        logVersion += 1
+        undoableSummary = (try? repository.lastUndoableOperation())?.summary
+        markCatalogChanged()
+        refresh()
+    }
+
+    func clearLog() {
+        perform { try repository?.clearLog() }
+        logVersion += 1
+        undoableSummary = nil
+    }
+
+    func logText() -> String { (try? repository?.logText()) ?? "" }
+
+    // MARK: - Suggestions
+
+    /// Accepts or rejects the pending proposals of one sound (the tag popover).
+    func decide(suggestionIDs ids: [Int64], accept: Bool) {
+        guard let repository, !ids.isEmpty else { return }
+        perform {
+            let undo = try repository.decide(suggestionIDs: ids, accept: accept)
+            record("suggestion", "\(accept ? "Accepted" : "Rejected") \(ids.count) proposal(s)", undo: undo)
+        }
+        markCatalogChanged()
+        refresh()
+    }
+
+    func pendingSuggestions(for sound: Sound) -> [(id: Int64, field: SuggestionField, value: String, confidence: Double)] {
+        (try? repository?.pendingSuggestions(for: sound.id)) ?? []
+    }
+
+    /// "Musical" rather than "music" for a type; tags and categories as they are.
+    static func displayValue(_ field: SuggestionField, _ value: String) -> String {
+        field == .kind ? (SoundKind(rawValue: value)?.title ?? value) : value
+    }
+
+    // MARK: - Review
+
+    func reviewBlocks(below threshold: Double) -> [ReviewBlock] {
+        (try? repository?.reviewBlocks(below: threshold)) ?? []
+    }
+
+    func confidentCount(atLeast threshold: Double) -> Int {
+        (try? repository?.confidentSuggestionIDs(atLeast: threshold).count) ?? 0
+    }
+
+    /// Opening Review: the types marked to review become proposals to keep or change.
+    func prepareReview() {
+        perform { try repository?.prepareReview() }
+        pendingSuggestionCount = (try? repository?.pendingSuggestionCount()) ?? pendingSuggestionCount
+    }
+
+    /// Accepts every proposal at or above `threshold`, in one undoable step.
+    func confirmConfident(atLeast threshold: Double) {
+        guard let repository else { return }
+        perform {
+            let ids = try repository.confidentSuggestionIDs(atLeast: threshold)
+            guard !ids.isEmpty else { return }
+            let undo = try repository.decide(suggestionIDs: ids, accept: true)
+            record("review", "Confirmed \(ids.count) proposals at least \(Int(threshold * 100))% sure", undo: undo)
+        }
+        reviewChanged()
+    }
+
+    /// Accepts or rejects a block, and remembers it for that folder or prefix.
+    func decide(_ block: ReviewBlock, accept: Bool) {
+        guard let repository else { return }
+        perform {
+            let undo = try repository.decide(suggestionIDs: block.suggestionIDs, accept: accept)
+            try repository.saveRule(block.field, scope: block.scope, value: block.value, accepted: accept)
+            record("review", "\(accept ? "Accepted" : "Rejected") \(Self.describe(block)) for \(block.count) sounds", undo: undo)
+        }
+        reviewChanged()
+    }
+
+    /// The block's sounds get another type than the one proposed (the proposal is rejected).
+    func change(_ block: ReviewBlock, to kind: SoundKind) {
+        guard let repository, block.field == .kind else { return }
+        perform {
+            let rejected = try repository.decide(suggestionIDs: block.suggestionIDs, accept: false)
+            let typed = try repository.setKind(kind, soundIDs: block.soundIDs)
+            try repository.saveRule(.kind, scope: block.scope, value: block.value, accepted: false)
+            try repository.saveRule(.kind, scope: block.scope, value: kind.rawValue, accepted: true)
+            record("review", "Type \(kind.title) instead of \(Self.describe(block)) for \(block.count) sounds",
+                   undo: .group([typed, rejected]))
+        }
+        reviewChanged()
+    }
+
+    /// Accepts the block and gives the same value to the other sounds of its folder or prefix (not to a sound
+    /// that has a type of its own, nor where the same proposal was said no to before).
+    func applyToSimilar(_ block: ReviewBlock) {
+        guard let repository else { return }
+        perform {
+            let similar = try repository.soundIDs(in: block.scope)
+            try repository.addSuggestions(similar.map {
+                NewSuggestion(soundID: $0, field: block.field, value: block.value, confidence: 1, source: "similar",
+                              sourceVersion: SuggestionEngine.version)
+            })
+            let ids = Set(block.suggestionIDs).union(try repository.pendingSuggestionIDs(field: block.field, value: block.value, soundIDs: similar))
+            let undo = try repository.decide(suggestionIDs: Array(ids), accept: true)
+            try repository.saveRule(block.field, scope: block.scope, value: block.value, accepted: true)
+            record("review", "Accepted \(Self.describe(block)) for \(ids.count) sounds, the similar ones included", undo: undo)
+        }
+        reviewChanged()
+    }
+
+    /// "Type = Music in Drums/Loops", "Category ESM for ESM_".
+    static func describe(_ block: ReviewBlock) -> String {
+        let place: String
+        switch block.scope {
+        case .folder(_, let path): place = path.isEmpty ? "the scanned folder" : path
+        case .prefix(let code): place = code + "_"
+        }
+        return "\(block.field.title) “\(displayValue(block.field, block.value))” in \(place)"
+    }
+
+    /// Lists the sounds with this proposal (in the block's folder, for a folder block).
+    func showReviewBlock(_ block: ReviewBlock) {
+        suggestionFilter = SuggestionKey(field: block.field, value: block.value)
+        if case .folder(let rootID, let path) = block.scope { folderFilter = FolderFilter(rootID: rootID, path: path) }
+        isShowingReview = false
+        refresh()
+    }
+
+    private func reviewChanged() {
+        pendingSuggestionCount = (try? repository?.pendingSuggestionCount()) ?? pendingSuggestionCount
+        markCatalogChanged()
+        refresh()
+    }
+
+    func clearSuggestionFilter() {
+        suggestionFilter = nil
+        refresh()
+    }
+
+    // MARK: - Long jobs
+
+    @discardableResult
+    func beginActivity(_ kind: Activity.Kind, title: String, detail: String? = nil, unit: String, total: Int? = nil) -> UUID {
+        lastActivityTimer?.cancel()
+        lastActivity = nil
+        let activity = Activity(kind: kind, title: title, detail: detail, unit: unit, total: total)
+        activities.append(activity)
+        return activity.id
+    }
+
+    func advanceActivity(_ id: UUID, done: Int, total: Int? = nil) {
+        guard let position = activities.firstIndex(where: { $0.id == id }) else { return }
+        activities[position].done = done
+        if let total { activities[position].total = total }
+    }
+
+    func finishActivity(_ id: UUID, summary: String) {
+        guard let position = activities.firstIndex(where: { $0.id == id }) else { return }
+        var finished = activities.remove(at: position)
+        finished.finished = Date()
+        finished.summary = summary
+        guard activities.isEmpty else { return }   // another job still runs: that is what the bar shows
+        lastActivity = finished
+        lastActivityTimer?.cancel()
+        lastActivityTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.lastActivity = nil
+        }
+    }
+
+    // MARK: - Analysis control
+
+    func pauseAnalysis() { isAnalysisPaused = true }
+
+    func resumeAnalysis() {
+        isAnalysisPaused = false
+        Task { await analyzePending() }
+    }
+
+    /// "Analyze Now" on a selection: analyses these sounds whatever the automation settings say.
+    func analyze(_ sounds: [Sound]) async {
+        guard let repository else { return }
+        let items = sounds.filter { !$0.missing && !CloudFiles.isOnlineOnly($0.path) }.map {
+            SoundRepository.PendingAnalysis(
+                id: $0.id, path: $0.path, modified: $0.modified.timeIntervalSince1970, fingerprint: $0.fingerprint)
+        }
+        guard !items.isEmpty else { return }
+        let activity = beginActivity(.analysis, title: String(localized: "Analyzing audio"), unit: String(localized: "sounds"), total: items.count)
+        let results = await SoundAnalyzer.analyze(items, requested: true)
+        perform { try repository.saveAnalysis(results) }
+        similarityIndex = nil
+        markCatalogChanged()
+        refresh()
+        record("analysis", "Analyzed \(Self.describe(sounds))")
+        finishActivity(activity, summary: String(localized: "Analyzed \(ListText.count(items.count)) sounds"))
+    }
+
+    // MARK: - Import
+
+    /// A folder was chosen: build the import sheet (names and file headers only, no audio is analysed).
+    func prepareImport(_ url: URL) async {
+        await prepareImport([url])
+    }
+
+    /// Folders or files were chosen or dropped. One folder is imported as a folder; anything else as loose files
+    /// (the folders among them opened up), which are copied or moved into a library folder.
+    func prepareImport(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        isPreparingImport = true
+        defer { isPreparingImport = false }
+        let known = (try? repository?.fingerprints()) ?? []
+        let roots = (try? repository?.rootPaths()) ?? []
+        var isDirectory: ObjCBool = false
+        var plan: ImportPlan
+        if urls.count == 1, FileManager.default.fileExists(atPath: urls[0].path, isDirectory: &isDirectory), isDirectory.boolValue {
+            plan = await ImportPlan.make(url: urls[0], analyze: Prefs.isEnabled(.analysis), watch: Prefs.isEnabled(.watchFolder),
+                                         knownFingerprints: known, roots: roots)
+        } else {
+            let files = await Task.detached(priority: .userInitiated) { Self.audioFiles(in: urls) }.value
+            let parent = Self.commonFolder(of: files) ?? urls[0].deletingLastPathComponent()
+            plan = await ImportPlan.make(url: parent, files: files, analyze: Prefs.isEnabled(.analysis), watch: false,
+                                         knownFingerprints: known, roots: roots)
+        }
+        if !plan.canStayInPlace {
+            // loose files go into a library folder: the first one to begin with, changed in the sheet
+            plan.destination = .copy(URL(fileURLWithPath: roots.first ?? FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0].path))
+        }
+        importPlan = plan
+    }
+
+    /// The audio files among `urls`, folders opened up.
+    nonisolated static func audioFiles(in urls: [URL]) -> [URL] {
+        var found: [URL] = []
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            if isDirectory.boolValue {
+                let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                while let item = enumerator?.nextObject() as? URL {
+                    if LibraryScanner.supportedExtensions.contains(item.pathExtension.lowercased()) { found.append(item) }
+                }
+            } else if LibraryScanner.supportedExtensions.contains(url.pathExtension.lowercased()) {
+                found.append(url)
+            }
+        }
+        return found
+    }
+
+    nonisolated static func commonFolder(of files: [URL]) -> URL? {
+        guard var parts = files.first?.deletingLastPathComponent().pathComponents else { return nil }
+        for file in files.dropFirst() {
+            let other = file.deletingLastPathComponent().pathComponents
+            parts = Array(zip(parts, other).prefix { $0 == $1 }.map(\.0))
+        }
+        return parts.isEmpty ? nil : URL(fileURLWithPath: NSString.path(withComponents: parts))
+    }
+
+    /// Imports as the sheet says: copies or moves the files when asked (never over a file already there), catalogues
+    /// them, sets the types chosen, gives every imported sound the tags and recording details written in the sheet,
+    /// leaves out what is already in the library, and files proposals for the rest.
+    func performImport(_ plan: ImportPlan) async {
+        importPlan = nil
+        guard let repository else { return }
+        let started = Date()
+        let skipped = plan.skipDuplicates ? Set(plan.duplicates) : []
+        var placed: [URL] = []
+        if let destination = plan.destination.folder {
+            let moving: Bool
+            if case .move = plan.destination { moving = true } else { moving = false }
+            let wanted = plan.audio.filter { !skipped.contains($0) }
+            let activity = beginActivity(.export, title: moving ? String(localized: "Moving") : String(localized: "Copying"),
+                                         detail: destination.lastPathComponent, unit: String(localized: "files"), total: wanted.count)
+            let outcome = await Task.detached(priority: .userInitiated) { plan.place(wanted, moving: moving) }.value
+            placed = outcome.placed
+            for failure in outcome.failed { record("error", String(localized: "Could not import “\(failure)”")) }
+            finishActivity(activity, summary: moving ? String(localized: "Moved \(placed.count) files into “\(destination.lastPathComponent)”")
+                                                     : String(localized: "Copied \(placed.count) files into “\(destination.lastPathComponent)”"))
+            if !outcome.failed.isEmpty {
+                errorMessage = String(localized: "\(outcome.failed.count) files could not be imported. See the log for which ones.")
+            }
+        }
+
+        let folder = plan.importedFolder
+        do {
+            // inside a library folder already: that one is checked again; otherwise the folder becomes one
+            let roots = try repository.libraryRoots()
+            let existing = roots.first { LibraryPath.isInside(folder.path, root: $0.path) || LibraryPath.normalized($0.path) == LibraryPath.normalized(folder.path) }
+            let rootPath = existing?.path ?? folder.path
+            let rootID = try repository.rootID(for: rootPath)
+            if existing == nil {
+                var settings = FolderSettings()
+                settings.overrides[.analysis] = plan.analyze == Prefs.isEnabled(.analysis) ? nil : plan.analyze
+                settings.overrides[.watchFolder] = plan.watch == Prefs.isEnabled(.watchFolder) ? nil : plan.watch
+                try repository.setFolderSettings(settings, for: rootID)
+            }
+            await scan([rootPath], suggest: false)
+
+            // the imported sounds
+            let ids: [Int64]
+            if plan.files != nil {
+                ids = try repository.soundIDs(paths: (plan.destination.folder == nil ? plan.audio : placed).map(\.path))
+            } else {
+                ids = try repository.soundIDs(inside: folder.path)
+            }
+            let imported = try repository.search(SearchQuery(), filters: { var f = SearchFilters(); f.soundIDs = Set(ids); return f }(), limit: ids.count + 1)
+
+            var skipKind: [String] = []
+            if plan.files != nil {
+                // loose files: the type goes on the sounds, not on the folder they went into
+                if case .kind(let kind) = plan.folders.first?.choice { setKind(kind, for: imported) }
+                if plan.folders.first?.choice != .later { skipKind = [""] }
+            } else {
+                let base = ImportPlan.relative(folder.path, to: rootPath)
+                for part in plan.folders {
+                    let path = [base, part.path].filter { !$0.isEmpty }.joined(separator: "/")
+                    switch part.choice {
+                    case .kind(let kind):
+                        // The folder gets the type; its sounds, and the ones added later, inherit it.
+                        let undo = try repository.setFolderKind(kind, rootID: rootID, path: path)
+                        record("kind", "Type \(kind.title) for the folder \(part.name)", undo: undo)
+                        skipKind.append(path)
+                    case .none:
+                        skipKind.append(path)
+                    case .later:
+                        break
+                    }
+                }
+            }
+            for tag in plan.tags.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !tag.isEmpty {
+                for id in ids { try repository.addTag(named: tag, to: id) }
+            }
+            try repository.fillRecordingInfo(source: plan.source, microphone: plan.microphone, location: plan.location,
+                                             licence: plan.licence, soundIDs: ids)
+            // catalogued where they are: what is already in the library is left out (hidden, files untouched)
+            if plan.destination == .inPlace, !skipped.isEmpty {
+                let twins = try repository.soundIDs(paths: skipped.map(\.path))
+                try repository.setHidden(true, soundIDs: twins)
+            }
+            record("import", String(localized: "Imported \(ids.count) sounds from “\(plan.title)”"))
+            if plan.review {
+                let twins = Set(try repository.soundIDs(paths: skipped.map(\.path)))
+                sendToBench(ids.filter { !twins.contains($0) })
+            }
+            await suggest(rootID: rootID, since: started, skippingKindIn: skipKind)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        updateWatcher()
+        markCatalogChanged()
+        refresh()
+        await analyzePending()
+        await embedPending()
+    }
+
+    /// Makes the name-based proposals that are switched on for a folder (for its sounds added since
+    /// `since`, or all of them), and files them in Suggestions.
+    func suggest(rootID: Int64, since: Date?, skippingKindIn skipped: [String] = []) async {
+        guard let repository else { return }
+        do {
+            let kinds = try repository.isEnabled(.suggestKind, rootID: rootID)
+            let tags = try repository.isEnabled(.suggestTags, rootID: rootID)
+            let categories = try repository.isEnabled(.suggestCategories, rootID: rootID)
+            guard kinds || tags || categories else { return }
+            let items = try repository.suggestionItems(rootID: rootID, since: since)
+            guard !items.isEmpty else { return }
+            let ucs = UCSCategories.entries
+            let rules = try repository.reviewRules()
+            var fields = Set<SuggestionField>()
+            if kinds { fields.insert(.kind) }
+            if tags { fields.insert(.tag) }
+            if categories { fields.insert(.category) }
+            let proposals = await Task.detached(priority: .utility) {
+                SuggestionEngine.applying(
+                    rules, to: SuggestionEngine.proposals(for: items, kinds: kinds, tags: tags, categories: categories, ucs: ucs),
+                    items: items, rootID: rootID, fields: fields)
+            }.value
+            let byID = Dictionary(items.map { ($0.soundID, $0) }, uniquingKeysWith: { first, _ in first })
+            let kept = skipped.isEmpty ? proposals : proposals.filter { proposal in
+                guard proposal.field == .kind, let item = byID[proposal.soundID] else { return true }
+                return !skipped.contains { $0.isEmpty ? item.folders.isEmpty : (item.folders == $0 || item.folders.hasPrefix($0 + "/")) }
+            }
+            let added = try repository.addSuggestions(kept)
+            if added > 0 {
+                let name = (rootPaths[rootID] as NSString?)?.lastPathComponent ?? "a folder"
+                record("suggestion", "\(added) new suggestions for \(name)")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+    }
+
+    /// "Look for suggestions": every folder, every sound (proposals already decided are not made again).
+    func suggestEverywhere() async {
+        guard let repository, let roots = try? repository.libraryRoots() else { return }
+        for root in roots { await suggest(rootID: root.id, since: nil) }
+        refresh()
+    }
+
+    // MARK: - Watched folders
+
+    @ObservationIgnored private lazy var watcher = FolderWatcher { [weak self] roots in
+        guard let self else { return }
+        Task { await self.watchedFoldersChanged(roots) }
+    }
+
+    /// Watches the folders whose "Watch the folder" automation is on.
+    func updateWatcher() {
+        let roots = libraryRoots().filter {
+            ((try? repository?.isEnabled(.watchFolder, rootID: $0.id)) ?? false) == true
+                && FileManager.default.fileExists(atPath: $0.path)
+        }
+        watcher.watch(roots.map(\.path))
+    }
+
+    private func watchedFoldersChanged(_ roots: [String]) async {
+        await scan(roots)
+        await analyzePending()
+        await embedPending()
+    }
+
+    // MARK: - Folder settings
+
+    func libraryRoots() -> [LibraryRoot] { (try? repository?.libraryRoots()) ?? [] }
+
+    func setFolderSettings(_ settings: FolderSettings, for root: LibraryRoot) {
+        perform { try repository?.setFolderSettings(settings, for: root.id) }
+        updateWatcher()
+    }
+
+    var hasActiveFilters: Bool {
+        !selectedTagIDs.isEmpty || !selectedCategoryIDs.isEmpty || starredOnly
+            || !disabledLibraries.isDisjoint(with: libraries.map(\.key)) || selectedPlaylistID != nil || showHidden
+            || showMissing || folderFilter != nil || showRecents || changeFilter != nil || suggestionFilter != nil || similarSource != nil
+            || kindFilter != nil || !facetSelection.isEmpty
+    }
+
+    // MARK: - Loading
+
+    /// The sidebar lists and the tags/categories of every sound changed (an edit, a scan…): reload
+    /// them on the next refresh. A search or a filter alone does not need them again, which keeps
+    /// typing fast on a large library.
+    @ObservationIgnored private var catalogIsStale = true
+
+    func markCatalogChanged() {
+        catalogIsStale = true
+        catalogRevision &+= 1
+    }
+
+    /// Re-runs the current search, and reloads libraries, tags and categories when they changed. The query runs
+    /// on the reader thread; the list changes when it is done, and a newer refresh replaces one still running.
+    func refresh() {
+        guard let repository else { return }
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
+        let revision = catalogRevision
+        let hasText = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let input = RefreshInput(
+            reloadCatalog: catalogIsStale, libraries: libraries, tags: tags, categories: categories,
+            query: query, selectedTagIDs: selectedTagIDs, selectedCategoryIDs: selectedCategoryIDs,
+            disabledLibraries: disabledLibraries, starredOnly: starredOnly, showHidden: showHidden,
+            showMissing: showMissing, folder: folderFilter, showRecents: showRecents,
+            addedSince: changeFilter?.added, changedSince: changeFilter?.changed, healthSince: Prefs.healthSeenSince,
+            suggestionFilter: suggestionFilter, playlistID: selectedPlaylistID, kind: kindFilter,
+            thesaurus: Prefs.thesaurusEnabled ? thesaurus : nil,
+            wantsSpellingSuggestion: hasText && !Prefs.naturalLanguageEnabled)
+        refreshTask?.cancel()
+        guard let reader else {
+            perform { apply(try RefreshWork.run(input, repository: repository), catalogRevision: revision) }
+            return
+        }
+        isRefreshing = true
+        refreshTask = Task { [weak self] in
+            do {
+                guard let output = try await reader.run(input) else { return }
+                guard let self, generation == self.refreshGeneration else { return }
+                self.apply(output, catalogRevision: revision)
+            } catch {
+                guard let self, generation == self.refreshGeneration else { return }
+                self.isRefreshing = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Takes the result of a refresh: the lists, the selections that still make sense, and the sounds.
+    private func apply(_ output: RefreshOutput, catalogRevision revision: Int) {
+        isRefreshing = false
+        perform {
+            if let catalog = output.catalog {
+                libraries = catalog.libraries
+                tags = catalog.tags
+                categories = catalog.categories
+                tagsBySound = catalog.tagsBySound
+                categoriesBySound = catalog.categoriesBySound
+                if kindCounts != catalog.kindCounts { kindCounts = catalog.kindCounts }
+                if folderCounts != catalog.folderCounts { folderCounts = catalog.folderCounts }
+                if folderEntries != catalog.folderEntries { folderEntries = catalog.folderEntries }
+                // An edit made while this ran still needs a reload.
+                if revision == catalogRevision { catalogIsStale = false }
+            }
+            if volumes != output.volumes { volumes = output.volumes }
+            if selectedPlaylistID != output.playlistID { selectedPlaylistID = output.playlistID }
+            if showHidden != output.showHidden { showHidden = output.showHidden }
+            if showMissing != output.showMissing { showMissing = output.showMissing }
+            if selectedTagIDs != output.selectedTagIDs { selectedTagIDs = output.selectedTagIDs }
+            if selectedCategoryIDs != output.selectedCategoryIDs { selectedCategoryIDs = output.selectedCategoryIDs }
+            if presets != output.presets { presets = output.presets }
+            if playlists != output.playlists { playlists = output.playlists }
+            if hiddenCount != output.hiddenCount { hiddenCount = output.hiddenCount }
+            if missingCount != output.missingCount { missingCount = output.missingCount }
+            if starredCount != output.starredCount { starredCount = output.starredCount }
+            if recentCount != output.recentCount { recentCount = output.recentCount }
+            if newSinceSeen != output.newSinceSeen { newSinceSeen = output.newSinceSeen }
+            if changedSinceSeen != output.changedSinceSeen { changedSinceSeen = output.changedSinceSeen }
+            if pendingSuggestionCount != output.pendingSuggestionCount { pendingSuggestionCount = output.pendingSuggestionCount }
+            if rootPaths != output.rootPaths {
+                rootPaths = output.rootPaths
+                rebuildFolderTrees()
+            }
+            if totalCount != output.totalCount { totalCount = output.totalCount }
+
+            var found = output.sounds
+            if let source = similarSource, let repository {
+                // Rank the matching sounds by closeness to the reference and keep the best 200.
+                let index: SimilarityIndex
+                if let cached = similarityIndex {
+                    index = cached
+                } else {
+                    index = SimilarityIndex(entries: try repository.allFeatures())
+                    similarityIndex = index
+                }
+                let scores = Dictionary(index.rank(source.vector).map { ($0.id, $0.score) },
+                                        uniquingKeysWith: { first, _ in first })
+                found = found.filter { scores[$0.id] != nil }
+                    .sorted { (scores[$0.id] ?? 0) > (scores[$1.id] ?? 0) }
+                found = Array(found.prefix(200))
+                similarityScores = scores
+            } else if !similarityScores.isEmpty {
+                similarityScores = [:]
+            }
+            suggestion = output.suggestion
+            setResults(found)
+
+            let hasText = !query.trimmingCharacters(in: .whitespaces).isEmpty
+            if let repository, Prefs.naturalLanguageEnabled, similarSource == nil, hasText {
+                try applyNaturalLanguage(filters: output.filters, repository: repository)
+            }
+            if let repository, similarSource != nil, sounds.isEmpty, hasText, !Prefs.naturalLanguageEnabled {
+                suggestion = try repository.suggestion(for: query)
+            }
+        }
+    }
+
+    // MARK: - Facets
+
+    func toggleFacet(_ facet: Facet, _ key: String) {
+        var keys = facetSelection.picked[facet] ?? []
+        if keys.contains(key) { keys.remove(key) } else { keys.insert(key) }
+        facetSelection.picked[facet] = keys
+        applyFacets()
+    }
+
+    func clearFacet(_ facet: Facet) {
+        facetSelection.picked[facet] = nil
+        applyFacets()
+    }
+
+    func clearFacets() {
+        facetSelection = FacetSelection()
+        applyFacets()
+    }
+
+    /// A new list from a refresh (or from the natural-language ranking).
+    private func setResults(_ found: [Sound]) {
+        if facetSelection.isEmpty {
+            unfacetedSounds = nil
+            sounds = found
+        } else {
+            unfacetedSounds = found
+            sounds = found.filter { facetSelection.matches($0) }
+        }
+        resultsChanged()
+    }
+
+    /// The facet picks changed: narrow the results that are already there.
+    private func applyFacets() {
+        let base = unfacetedSounds ?? sounds
+        if facetSelection.isEmpty {
+            unfacetedSounds = nil
+            sounds = base
+        } else {
+            unfacetedSounds = base
+            sounds = base.filter { facetSelection.matches($0) }
+        }
+        resultsChanged()
+    }
+
+    private func resultsChanged() {
+        var index = [Int64: Int](minimumCapacity: sounds.count)
+        for (position, sound) in sounds.enumerated() where index[sound.id] == nil { index[sound.id] = position }
+        soundIndex = index
+        listRevision &+= 1
+        updateFacetCounts()
+    }
+
+    /// Counted off the main actor: on 100k results it takes a moment, and typing must not wait for it.
+    private func updateFacetCounts() {
+        facetTask?.cancel()
+        guard wantsFacetCounts else { return }
+        let base = unfacetedSounds ?? sounds, selection = facetSelection
+        facetTask = Task { [weak self] in
+            let counts = await Task.detached(priority: .userInitiated) {
+                FacetSelection.counts(base, selection: selection).mapValues { $0.map { FacetCount(key: $0.key, count: $0.count) } }
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.facetCounts = counts
+        }
+    }
+
+    // MARK: - Finding listed sounds
+
+    func sound(withID id: Int64) -> Sound? { soundIndex[id].map { sounds[$0] } }
+
+    func contains(_ id: Int64) -> Bool { soundIndex[id] != nil }
+
+    /// The listed sounds among `ids`, in list order.
+    func sounds(withIDs ids: Set<Int64>) -> [Sound] {
+        ids.compactMap { soundIndex[$0] }.sorted().map { sounds[$0] }
+    }
+
+    /// Updates sounds already on screen without searching again (a rating set from the keyboard must not
+    /// make the list jump). The next search picks the change up anyway.
+    func patchSounds(_ ids: Set<Int64>, _ change: (inout Sound) -> Void) {
+        for id in ids {
+            if let position = soundIndex[id] { change(&sounds[position]) }
+        }
+        if unfacetedSounds != nil {
+            for position in unfacetedSounds!.indices where ids.contains(unfacetedSounds![position].id) {
+                change(&unfacetedSounds![position])
+            }
+        }
+        patchRevision &+= 1
+    }
+
+    // MARK: - Types
+
+    private func rebuildFolderTrees() {
+        folderTrees = rootPaths.sorted { $0.key < $1.key }.map {
+            FolderNode.tree(rootID: $0.key, rootPath: $0.value, counts: folderCounts)
+        }
+    }
+
+    /// The sidebar's type items: one type at a time; the same one again shows everything.
+    func toggleKind(_ kind: SoundKind) {
+        kindFilter = kindFilter == kind ? nil : kind
+        refresh()
+    }
+
+    // MARK: - Natural-language search
+
+    /// Replaces `sounds` with the sounds whose descriptive words are closest in meaning to the
+    /// query, with a bonus for sounds that literally contain the query's words.
+    private func applyNaturalLanguage(
+        filters: SearchFilters, repository: SoundRepository
+    ) throws {
+        if textEmbedder == nil { textEmbedder = TextEmbedder() }
+        guard let embedder = textEmbedder, embedder.isAvailable else { return }
+        let language = TextEmbedder.language(of: query)
+        guard let queryVector = embedder.vector(for: query, language: language) else { return }
+
+        if embeddingIndex[language] == nil {
+            let words = Dictionary(
+                try repository.embeddingSources().map { ($0.id, Set($0.text.split(separator: " ").map(String.init))) },
+                uniquingKeysWith: { first, _ in first })
+            embeddingIndex[language] = try repository.embeddings(language: language).map {
+                NaturalLanguageRanker.Document(id: $0.id, vector: $0.vector, words: words[$0.id] ?? [])
+            }
+        }
+        // Filters (libraries, tags, hidden…) still apply; only the text constraint is replaced.
+        let candidates = try repository.search(SearchQuery(), filters: filters, limit: 100_000)
+        let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        let documents = (embeddingIndex[language] ?? []).filter { byID[$0.id] != nil }
+        let ranked = NaturalLanguageRanker.rank(
+            query: queryVector, queryWords: NaturalLanguageRanker.significantWords(in: query),
+            documents: documents)
+        similarityScores = Dictionary(ranked.map { ($0.id, $0.percent) }, uniquingKeysWith: { first, _ in first })
+        setResults(ranked.compactMap { byID[$0.id] })
+    }
+
+    /// Embeds the words of sounds that have no up-to-date embedding, in the background.
+    func embedPending() async {
+        // the language model is only loaded when natural-language search is on
+        guard let repository, !isEmbedding, Prefs.naturalLanguageEnabled else { return }
+        if textEmbedder == nil { textEmbedder = TextEmbedder() }
+        guard textEmbedder?.isAvailable == true else { return }
+
+        let pending: [(id: Int64, text: String)]
+        do { pending = try repository.pendingEmbeddings() } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        guard !pending.isEmpty else { return }
+
+        isEmbedding = true
+        defer { isEmbedding = false }
+        let activity = beginActivity(.embedding, title: String(localized: "Indexing descriptions"), unit: String(localized: "descriptions"), total: pending.count)
+        var embedded = 0
+
+        let batchSize = 250
+        for start in stride(from: 0, to: pending.count, by: batchSize) {
+            let batch = Array(pending[start..<min(start + batchSize, pending.count)])
+            let results = await TextEmbedder.embed(batch)
+            perform { try repository.saveEmbeddings(results) }
+            embedded += batch.count
+            advanceActivity(activity, done: embedded)
+            embeddingIndex = [:]
+        }
+        finishActivity(activity, summary: String(localized: "Indexed \(ListText.count(embedded)) descriptions"))
+        if Prefs.naturalLanguageEnabled { refresh() }
+    }
+
+    // MARK: - Search history
+
+    /// Remembers the current query (call when the user presses Return).
+    func commitSearch() {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        recentSearches.removeAll { $0.caseInsensitiveCompare(text) == .orderedSame }
+        recentSearches.insert(text, at: 0)
+        recentSearches = Array(recentSearches.prefix(10))
+        UserDefaults.standard.set(recentSearches, forKey: Prefs.recentSearches)
+    }
+
+    func clearSearchHistory() {
+        recentSearches = []
+        UserDefaults.standard.removeObject(forKey: Prefs.recentSearches)
+    }
+
+    func useSearch(_ text: String) {
+        query = text
+        refresh()
+    }
+
+    // MARK: - Filters
+
+    func toggleTagFilter(_ id: Int64) {
+        if selectedTagIDs.contains(id) { selectedTagIDs.remove(id) } else { selectedTagIDs.insert(id) }
+        refresh()
+    }
+
+    /// Several selected categories widen the result: a sound matches if it has any of them.
+    func toggleCategoryFilter(_ id: Int64) {
+        if selectedCategoryIDs.contains(id) { selectedCategoryIDs.remove(id) } else { selectedCategoryIDs.insert(id) }
+        refresh()
+    }
+
+    func toggleStarredOnly() {
+        starredOnly.toggle()
+        refresh()
+    }
+
+    func setLibrary(_ library: LibraryInfo, enabled: Bool) {
+        if enabled { disabledLibraries.remove(library.key) } else { disabledLibraries.insert(library.key) }
+        saveDisabledLibraries()
+    }
+
+    /// Switches every library off except this one.
+    func showOnly(_ library: LibraryInfo) {
+        disabledLibraries = Set(libraries.map(\.key)).subtracting([library.key])
+        saveDisabledLibraries()
+    }
+
+    func enableAllLibraries() {
+        disabledLibraries = []
+        saveDisabledLibraries()
+    }
+
+    /// Ticks or unticks several libraries at once (a scanned folder's, or all of them).
+    func setLibraries(_ keys: [String], enabled: Bool) {
+        if enabled { disabledLibraries.subtract(keys) } else { disabledLibraries.formUnion(keys) }
+        saveDisabledLibraries()
+    }
+
+    private func saveDisabledLibraries() {
+        UserDefaults.standard.set(Array(disabledLibraries), forKey: disabledLibrariesKey)
+        refresh()
+    }
+
+    func clearFilters() {
+        selectedTagIDs = []
+        selectedCategoryIDs = []
+        starredOnly = false
+        selectedPlaylistID = nil
+        kindFilter = nil
+        facetSelection = FacetSelection()
+        showHidden = false
+        showMissing = false
+        folderFilter = nil
+        showRecents = false
+        changeFilter = nil
+        suggestionFilter = nil
+        similarSource = nil
+        disabledLibraries = []
+        UserDefaults.standard.removeObject(forKey: disabledLibrariesKey)
+        refresh()
+    }
+
+    // MARK: - Presets
+
+    /// The filters as they are right now, in a form that can be saved.
+    var currentFilterState: FilterState {
+        FilterState(
+            disabledLibraries: disabledLibraries.sorted(),
+            tags: tags.filter { selectedTagIDs.contains($0.id) }.map(\.name).sorted(),
+            categories: categories.filter { selectedCategoryIDs.contains($0.id) }.map(\.code).sorted(),
+            starredOnly: starredOnly)
+    }
+
+    /// The preset whose filters match the current ones, if any.
+    var activePresetID: Int64? {
+        let state = currentFilterState
+        return presets.first { $0.state == state }?.id
+    }
+
+    func savePreset(named name: String) {
+        let state = currentFilterState
+        mutate { try $0.savePreset(name: name, state: state) }
+    }
+
+    func applyPreset(_ preset: FilterPreset) {
+        let tagNames = Set(preset.state.tags.map { $0.lowercased() })
+        let categoryCodes = Set(preset.state.categories.map { $0.lowercased() })
+        selectedTagIDs = Set(tags.filter { tagNames.contains($0.name.lowercased()) }.map(\.id))
+        selectedCategoryIDs = Set(categories.filter { categoryCodes.contains($0.code.lowercased()) }.map(\.id))
+        starredOnly = preset.state.starredOnly
+        disabledLibraries = Set(preset.state.disabledLibraries)
+        UserDefaults.standard.set(Array(disabledLibraries), forKey: disabledLibrariesKey)
+        refresh()
+    }
+
+    func deletePreset(_ preset: FilterPreset) {
+        mutate { try $0.deletePreset(preset.id) }
+    }
+
+    // MARK: - Find Similar
+
+    /// Lists the sounds that sound most like `sound`, best match first. Works on the sound's stored
+    /// analysis, or analyses it on the spot if the background analysis has not reached it yet.
+    func findSimilar(to sound: Sound) async {
+        guard let repository else { return }
+        var vector = (try? repository.features(for: sound.id)).flatMap { $0 }
+        if vector == nil, sound.missing {
+            errorMessage = String(localized: "“\(sound.fileName)” is missing, so it cannot be analyzed. Relocate it first.")
+            return
+        }
+        if vector == nil { vector = await AudioFeatures.compute(url: sound.url) }
+        guard let vector else {
+            errorMessage = String(localized: "Could not analyze “\(sound.fileName)”.")
+            return
+        }
+        showSimilar(SimilarSource(title: sound.fileName, vector: vector))
+    }
+
+    /// Same, for an audio file that is not in the library (dropped onto the window).
+    func findSimilar(toFile url: URL) async {
+        guard LibraryScanner.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+            errorMessage = String(localized: "“\(url.lastPathComponent)” is not a supported audio file.")
+            return
+        }
+        guard let vector = await AudioFeatures.compute(url: url) else {
+            errorMessage = String(localized: "Could not analyze “\(url.lastPathComponent)”.")
+            return
+        }
+        showSimilar(SimilarSource(title: url.lastPathComponent, vector: vector))
+    }
+
+    func clearSimilar() {
+        similarSource = nil
+        refresh()
+    }
+
+    private func showSimilar(_ source: SimilarSource) {
+        similarSource = source
+        query = ""
+        refresh()
+    }
+
+    /// Analyses sounds that have no up-to-date feature vector, a few at a time in the background.
+    @ObservationIgnored private var lastAnalysisRefresh = Date.distantPast
+
+    func analyzePending() async {
+        guard let repository, !isAnalyzing else { return }
+        var pending: [SoundRepository.PendingAnalysis]
+        do { pending = try repository.pendingAnalysis() } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        // Only folders where analysis is on (the app's switch, or the folder's own choice), and not on a
+        // drive that is not connected: those are left for later instead of failing one by one.
+        let mounted = rootPaths
+            .filter { (try? repository.isEnabled(.analysis, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value) }
+            .map(\.value)
+        // files whose audio is only in the cloud wait until they are on the Mac (reading them would download them)
+        pending = pending.filter { item in mounted.contains { LibraryPath.isInside(item.path, root: $0) } && !CloudFiles.isOnlineOnly(item.path) }
+        guard !pending.isEmpty else {
+            await listenForMusic()
+            return
+        }
+
+        isAnalyzing = true
+        defer { isAnalyzing = false }
+        let activity = beginActivity(.analysis, title: String(localized: "Analyzing audio"), unit: String(localized: "sounds"), total: pending.count)
+        var analysed = 0
+
+        let batchSize = 32
+        for start in stride(from: 0, to: pending.count, by: batchSize) {
+            if isAnalysisPaused { break }
+            let batch = Array(pending[start..<min(start + batchSize, pending.count)])
+            let results = await SoundAnalyzer.analyze(batch)
+            perform { try repository.saveAnalysis(results) }
+            analysed += batch.count
+            advanceActivity(activity, done: analysed)
+            similarityIndex = nil
+            // show the new loudness columns now and then, not after every batch
+            if Date().timeIntervalSince(lastAnalysisRefresh) > 5 {
+                lastAnalysisRefresh = Date()
+                markCatalogChanged()   // smart collection counts can depend on loudness
+                refresh()
+            }
+        }
+        markCatalogChanged()
+        refresh()
+        finishActivity(activity, summary: analysed < pending.count
+            ? String(localized: "Analysis paused after \(ListText.count(analysed)) of \(ListText.count(pending.count)) sounds")
+            : String(localized: "Analyzed \(ListText.count(analysed)) sounds"))
+        if analysed == pending.count {
+            isAnalyzing = false   // the next step checks it
+            await listenForMusic()
+        }
+    }
+
+    /// Full analysis, for sounds of type Music: tempo, key, losslessness, faults and the picture for duplicates.
+    /// Pausable like the analysis.
+    func analyzeMusicPending() async {
+        guard let repository, !isAnalyzing else { return }
+        let roots = Set(rootPaths.filter {
+            (try? repository.isEnabled(.analyzeMusic, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
+        }.keys)
+        guard let pending = try? repository.pendingMusicAnalysis(rootIDs: roots).filter({ !CloudFiles.isOnlineOnly($0.path) }),
+              !pending.isEmpty else { return }
+        isAnalyzing = true
+        defer { isAnalyzing = false }
+        let activity = beginActivity(.analysis, title: String(localized: "Analyzing music"), unit: String(localized: "sounds"), total: pending.count)
+        var done = 0
+        for start in stride(from: 0, to: pending.count, by: 8) {
+            if isAnalysisPaused { break }
+            let batch = Array(pending[start..<min(start + 8, pending.count)])
+            let workers = PowerPolicy.workers()
+            let results = await Task.detached(priority: PowerPolicy.priority()) {
+                var found = [MusicAnalyzer.Result?](repeating: nil, count: batch.count)
+                let lock = NSLock()
+                PowerPolicy.forEach(batch.count, workers: workers) { index in
+                    let result = MusicAnalyzer.analyze(url: URL(fileURLWithPath: batch[index].path))
+                    lock.lock(); found[index] = result; lock.unlock()
+                }
+                return batch.indices.map { (id: batch[$0].id, modified: batch[$0].modified, result: found[$0]) }
+            }.value
+            perform { try repository.saveMusicAnalysis(results) }
+            done += batch.count
+            advanceActivity(activity, done: done)
+            if Date().timeIntervalSince(lastAnalysisRefresh) > 5 {
+                lastAnalysisRefresh = Date()
+                refresh()
+            }
+        }
+        refresh()
+        finishActivity(activity, summary: done < pending.count
+            ? String(localized: "Music analysis paused after \(ListText.count(done)) of \(ListText.count(pending.count)) sounds")
+            : String(localized: "Analyzed \(ListText.count(done)) music sounds"))
+    }
+
+    /// Full analysis: listens to the sounds whose type is still open and proposes Music where it hears music.
+    /// Only in folders where listening is on and that are connected; it can be paused like the analysis.
+    func listenForMusic() async {
+        guard let repository, !isAnalyzing else { return }
+        let roots = Set(rootPaths.filter {
+            (try? repository.isEnabled(.detectMusic, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
+        }.keys)
+        guard let pending = try? repository.pendingMusic(rootIDs: roots).filter({ !CloudFiles.isOnlineOnly($0.path) }), !pending.isEmpty else {
+            await analyzeMusicPending()
+            return
+        }
+        isAnalyzing = true
+        defer { isAnalyzing = false }
+        let activity = beginActivity(.analysis, title: String(localized: "Listening for music"), unit: String(localized: "sounds"), total: pending.count)
+        var listened = 0, proposed = 0
+        for start in stride(from: 0, to: pending.count, by: 16) {
+            if isAnalysisPaused { break }
+            let batch = Array(pending[start..<min(start + 16, pending.count)])
+            let workers = PowerPolicy.workers()
+            let results = await Task.detached(priority: PowerPolicy.priority()) {
+                // several files at a time
+                var scores = [Double?](repeating: nil, count: batch.count)
+                let lock = NSLock()
+                PowerPolicy.forEach(batch.count, workers: workers) { index in
+                    let score = MusicDetector.score(url: URL(fileURLWithPath: batch[index].path))
+                    lock.lock(); scores[index] = score; lock.unlock()
+                }
+                return batch.indices.map { (id: batch[$0].id, modified: batch[$0].modified, score: scores[$0]) }
+            }.value
+            perform { proposed += try repository.saveMusic(results) }
+            listened += batch.count
+            advanceActivity(activity, done: listened)
+        }
+        pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+        if proposed > 0 { record("suggestion", "Listening proposed Music for \(proposed) sounds") }
+        finishActivity(activity, summary: listened < pending.count
+            ? String(localized: "Listening paused after \(ListText.count(listened)) of \(ListText.count(pending.count)) sounds")
+            : String(localized: "Listened to \(ListText.count(listened)) sounds: \(ListText.count(proposed)) sound like music"))
+        if listened == pending.count {
+            isAnalyzing = false
+            await analyzeMusicPending()
+        }
+    }
+
+    // MARK: - Playlists and hidden clips
+
+    func togglePlaylist(_ id: Int64) {
+        selectedPlaylistID = (selectedPlaylistID == id) ? nil : id
+        refresh()
+    }
+
+    func toggleShowHidden() {
+        showHidden.toggle()
+        if showHidden { showMissing = false }
+        refresh()
+    }
+
+    // MARK: - Folders and the path bar
+
+    /// One step of a sound's path: a folder (clickable) or the file itself.
+    struct Crumb: Identifiable {
+        let id: String
+        let label: String
+        let folder: FolderFilter?
+    }
+
+    /// Scanned folder, then each folder down to the sound, then the file name.
+    func crumbs(for sound: Sound) -> [Crumb] {
+        let rootPath = rootPaths[sound.rootID] ?? ""
+        let rootName = rootPath.isEmpty ? sound.library : (rootPath as NSString).lastPathComponent
+        var result = [Crumb(id: "root", label: rootName, folder: FolderFilter(rootID: sound.rootID, path: ""))]
+        var path: [String] = []
+        for part in sound.folders.split(separator: "/").map(String.init) {
+            path.append(part)
+            result.append(Crumb(id: path.joined(separator: "/"), label: part,
+                                folder: FolderFilter(rootID: sound.rootID, path: path.joined(separator: "/"))))
+        }
+        result.append(Crumb(id: "file", label: sound.fileName, folder: nil))
+        return result
+    }
+
+    /// Lists only the sounds inside `folder` (and its subfolders), like opening it in Finder.
+    func browse(_ folder: FolderFilter) {
+        folderFilter = folder
+        showHidden = false
+        showMissing = false
+        refresh()
+    }
+
+    func clearFolder() {
+        folderFilter = nil
+        refresh()
+    }
+
+    /// "Folder ▸ Sub" for the banner and the window title.
+    var folderFilterTitle: String? {
+        guard let folder = folderFilter else { return nil }
+        let rootName = (rootPaths[folder.rootID] ?? "") as NSString
+        return ([rootName.lastPathComponent] + folder.path.split(separator: "/").map(String.init))
+            .filter { !$0.isEmpty }.joined(separator: " ▸ ")
+    }
+
+    func toggleRecents() {
+        showRecents.toggle()
+        refresh()
+    }
+
+    /// "All Sounds": back to the whole library.
+    func showAll() {
+        clearFilters()
+        query = ""
+        refresh()
+    }
+
+    /// What the window is showing, as Finder titles a window after its folder.
+    var contextTitle: String {
+        if showMissing { return String(localized: "Missing Files") }
+        if showHidden { return String(localized: "Hidden Clips") }
+        if let id = selectedPlaylistID, let playlist = playlists.first(where: { $0.id == id }) { return playlist.name }
+        if let kindFilter { return kindFilter.title }
+        if let title = folderFilterTitle { return (title.components(separatedBy: " ▸ ").last ?? title) }
+        if showRecents { return String(localized: "Recently Added") }
+        if let changeFilter { return changeFilter.added != nil ? String(localized: "New Since Last Seen") : String(localized: "Changed Since Last Seen") }
+        if starredOnly { return String(localized: "Starred") }
+        return String(localized: "All Sounds")
+    }
+
+    // MARK: - Missing files
+
+    func toggleShowMissing() {
+        showMissing.toggle()
+        if showMissing { showHidden = false }
+        refresh()
+    }
+
+    /// Deletes every missing sound from the library, with its tags, stars, playlist entries and
+    /// edited metadata. The audio files themselves are not touched.
+    func removeMissingFiles() {
+        guard let repository else { return }
+        perform {
+            let removed = try repository.removeMissing()
+            record("missing", "Removed \(removed) missing sounds from the library")
+        }
+        markCatalogChanged()
+        similarityIndex = nil
+        embeddingIndex = [:]
+        refresh()
+    }
+
+    /// Asks the user for the file a missing sound moved to, and points the sound at it.
+    func relocate(_ sound: Sound) {
+        guard let indexer else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Locate “\(sound.fileName)”"
+        panel.message = "Choose the file that this sound now lives in. It must be inside one of your library folders."
+        panel.prompt = "Relocate"
+        panel.allowedContentTypes = [.audio]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        // Start at the nearest folder that still exists.
+        var folder = sound.url.deletingLastPathComponent()
+        while folder.path != "/", !FileManager.default.fileExists(atPath: folder.path) {
+            folder = folder.deletingLastPathComponent()
+        }
+        panel.directoryURL = folder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        Task {
+            do {
+                try await indexer.relocate(soundID: sound.id, to: url)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            markCatalogChanged()
+            refresh()
+            await analyzePending()
+        }
+    }
+
+    /// Creates a playlist, adds `soundIDs` to it, and shows it.
+    func createPlaylist(named name: String, adding soundIDs: [Int64] = []) {
+        guard let repository else { return }
+        perform {
+            guard let id = try repository.createPlaylist(named: name) else { return }
+            if !soundIDs.isEmpty { try repository.addToPlaylist(id, soundIDs: soundIDs) }
+        }
+        markCatalogChanged()
+        refresh()
+    }
+
+    func addToPlaylist(_ sounds: [Sound], _ playlist: PlaylistInfo) {
+        mutate { try $0.addToPlaylist(playlist.id, soundIDs: sounds.map(\.id)) }
+    }
+
+    /// Takes the sounds out of the playlist being viewed (the files and the library are untouched).
+    func removeFromCurrentPlaylist(_ sounds: [Sound]) {
+        guard let playlistID = selectedPlaylistID else { return }
+        mutate { try $0.removeFromPlaylist(playlistID, soundIDs: sounds.map(\.id)) }
+    }
+
+    func deletePlaylist(_ playlist: PlaylistInfo) {
+        mutate { try $0.deletePlaylist(playlist.id) }
+    }
+
+    /// "Remove": hide clips from the library. Files stay on disk and can be restored.
+    func hide(_ sounds: [Sound]) {
+        mutate { try $0.setHidden(true, soundIDs: sounds.map(\.id)) }
+        record("hide", "Removed \(Self.describe(sounds)) from the library",
+               undo: .setHidden(Dictionary(uniqueKeysWithValues: sounds.map { ($0.id, false) })))
+    }
+
+    func restore(_ sounds: [Sound]) {
+        mutate { try $0.setHidden(false, soundIDs: sounds.map(\.id)) }
+        record("hide", "Restored \(Self.describe(sounds))",
+               undo: .setHidden(Dictionary(uniqueKeysWithValues: sounds.map { ($0.id, true) })))
+    }
+
+    /// Sets (or clears) the type of the sounds. Logged and undoable.
+    func setKind(_ kind: SoundKind?, for sounds: [Sound]) {
+        guard let repository, !sounds.isEmpty else { return }
+        perform {
+            let undo = try repository.setKind(kind, soundIDs: sounds.map(\.id))
+            record("kind", "Type \(kind?.title ?? "none") for \(Self.describe(sounds))", undo: undo)
+        }
+        markCatalogChanged()
+        refresh()
+    }
+
+    /// “Door.wav” for one sound, “12 sounds” for several.
+    static func describe(_ sounds: [Sound]) -> String {
+        sounds.count == 1 ? "“\(sounds[0].fileName)”" : "\(sounds.count) sounds"
+    }
+
+    /// Carries out the alert that `prompt` describes.
+    func submitPrompt(_ text: String) {
+        guard let current = prompt else { return }
+        prompt = nil
+        switch current {
+        case .renameTag(let tag): renameTag(tag, to: text)
+        case .savePreset: savePreset(named: text)
+        case .newPlaylist(let ids): createPlaylist(named: text, adding: ids)
+        case .renamePlaylist(let playlist):
+            mutate { try $0.renamePlaylist(playlist.id, to: text) }
+        case .renameFolder(let node, _): renameFolder(node, to: text)
+        }
+    }
+
+    // MARK: - Open in an application
+
+    /// Opens the files with `app`; the app decides how to import them. Each of `soundIDs` counts one use when it worked.
+    func send(_ urls: [URL], to app: DAWApp, soundIDs: [Int64]) async {
+        if let error = await DAWLauncher.open(urls, with: app) {
+            errorMessage = error
+        } else {
+            noteUse(soundIDs)
+        }
+    }
+
+    /// One more use of each sound (Open in, dragged out of the list, exported), shown in the Uses column at once.
+    func noteUse(_ soundIDs: [Int64]) {
+        guard let repository, !soundIDs.isEmpty else { return }
+        let now = Date()
+        perform { try repository.recordUse(soundIDs, at: now) }
+        patchSounds(Set(soundIDs)) { sound in
+            sound.uses += 1
+            sound.lastUsed = now
+        }
+    }
+
+    /// The files of `sounds` that can be handed to another application (missing ones cannot).
+    func availableURLs(_ sounds: [Sound]) -> [URL] {
+        sounds.filter { !$0.missing }.map(\.url)
+    }
+
+    /// Lets the user pick any application, then sends the files to it.
+    func sendChoosingApplication(_ urls: [URL], soundIDs: [Int64]) async {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an application"
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        await send(urls, to: DAWApp(name: url.deletingPathExtension().lastPathComponent, url: url), soundIDs: soundIDs)
+    }
+
+    // MARK: - Metadata
+
+    func saveMetadata(_ metadata: EmbeddedMetadata, for sound: Sound) {
+        mutate { try $0.updateMetadata(metadata, for: sound.id) }
+    }
+
+    /// Reads the file's own metadata again and drops the user's edits.
+    func revertMetadata(for sound: Sound) {
+        let fromFile = MetadataReader.read(url: sound.url)
+        mutate { try $0.revertMetadata(fromFile, for: sound.id) }
+    }
+
+    // MARK: - Editing
+
+    func toggleStar(_ sound: Sound) {
+        mutate { try $0.setStarred(!sound.starred, for: sound.id) }
+        record("star", "\(sound.starred ? "Removed the star from" : "Starred") “\(sound.fileName)”",
+               undo: .setStarred([sound.id: sound.starred]))
+    }
+
+    /// Stars or unstars several sounds in one go (⌘S in the list: all starred when any was not).
+    func setStarred(_ starred: Bool, for sounds: [Sound]) {
+        let changing = sounds.filter { $0.starred != starred }
+        guard !changing.isEmpty else { return }
+        mutate { repository in
+            for sound in changing { try repository.setStarred(starred, for: sound.id) }
+        }
+        record("star", "\(starred ? "Starred" : "Removed the star from") \(Self.describe(changing))",
+               undo: .setStarred(Dictionary(uniqueKeysWithValues: changing.map { ($0.id, !starred) })))
+    }
+
+    /// Adds a tag to several sounds (the quick tag sheet).
+    func addTag(_ name: String, to sounds: [Sound]) {
+        let name = TagPath.normalized(name)
+        let missing = sounds.filter { sound in
+            !(tagsBySound[sound.id] ?? []).contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        }
+        guard !name.isEmpty, !missing.isEmpty else { return }
+        mutate { repository in
+            for sound in missing { try repository.addTag(named: name, to: sound.id) }
+        }
+        record("tag", "Tag “\(name)” added to \(Self.describe(missing))", undo: .removeTag(name: name, soundIDs: missing.map(\.id)))
+    }
+
+    func addTag(_ name: String, to sound: Sound) {
+        let name = TagPath.normalized(name)
+        guard !name.isEmpty else { return }
+        let hadIt = (tagsBySound[sound.id] ?? []).contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        mutate { try $0.addTag(named: name, to: sound.id) }
+        if !hadIt { record("tag", "Tag “\(name)” added to “\(sound.fileName)”", undo: .removeTag(name: name, soundIDs: [sound.id])) }
+    }
+
+    func removeTag(_ tag: Tag, from sound: Sound) {
+        mutate { try $0.removeTag(tag.id, from: sound.id) }
+        record("tag", "Tag “\(tag.name)” removed from “\(sound.fileName)”", undo: .addTag(name: tag.name, soundIDs: [sound.id]))
+    }
+
+    func renameTag(_ tag: Tag, to name: String) {
+        mutate { try $0.renameTag(tag.id, to: name) }
+    }
+
+    func deleteTag(_ tag: Tag) {
+        mutate { try $0.deleteTag(tag.id) }
+    }
+
+    /// Selects the file in a Finder window. Reports a missing file instead of opening its folder.
+    func reveal(_ sound: Sound) {
+        guard FileManager.default.fileExists(atPath: sound.path) else {
+            errorMessage = String(localized: "File not found: \(sound.path)")
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([sound.url])
+    }
+
+    /// Shows several files at once, selected in one Finder window.
+    func reveal(_ sounds: [Sound]) {
+        // Missing sounds are already marked as such in the list; they are skipped without a message.
+        let sounds = sounds.filter { !$0.missing }
+        let existing = sounds.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if existing.count < sounds.count {
+            errorMessage = String(localized: "Some files were not found and were skipped.")
+        }
+        guard !existing.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(existing.map(\.url))
+    }
+
+    func assign(_ category: SoundCategory, to sound: Sound) {
+        mutate { try $0.assignCategory(category.id, to: sound.id) }
+        record("category", "Category \(category.code) given to “\(sound.fileName)”",
+               undo: .unassignCategory(code: category.code, soundIDs: [sound.id]))
+    }
+
+    func unassign(_ category: SoundCategory, from sound: Sound) {
+        mutate { try $0.unassignCategory(category.id, from: sound.id) }
+        record("category", "Category \(category.code) taken from “\(sound.fileName)”",
+               undo: .assignCategory(code: category.code, soundIDs: [sound.id]))
+    }
+
+    func addCategory(code: String, label: String) {
+        mutate { try $0.addCategory(code: code, label: label) }
+    }
+
+    func deleteCategory(_ category: SoundCategory) {
+        mutate { try $0.deleteCategory(category.id) }
+    }
+
+    func mutate(_ change: (SoundRepository) throws -> Void) {
+        guard let repository else { return }
+        perform { try change(repository) }
+        markCatalogChanged()
+        refresh()
+        if Prefs.naturalLanguageEnabled { Task { await embedPending() } }
+    }
+
+    func perform(_ body: () throws -> Void) {
+        do { try body() } catch { errorMessage = error.localizedDescription }
+    }
+
+    // MARK: - Scanning
+
+    /// Indexes a folder the user just picked.
+    func addFolder(_ url: URL) async {
+        await prepareImport(url)
+    }
+
+    /// Rescans every folder already in the library (picks up new, changed and deleted files). What it found is
+    /// kept for Library Health.
+    /// `requested` is false for the check made by itself at launch, which runs at background priority.
+    func rescanAll(requested: Bool = true) async {
+        guard let paths = try? repository?.rootPaths() else { return }
+        let started = Date()
+        guard let outcome = await scan(paths, requested: requested) else { return }
+        lastCheck = LibraryCheck(date: started, duration: Date().timeIntervalSince(started),
+                                 scanned: outcome.scanned, notConnected: outcome.notConnected)
+        PowerPolicy.releaseUnusedMemory()   // what the scan and the reloads after it no longer need
+        await analyzePending()
+        await embedPending()
+    }
+
+    /// Nil when a scan was already running. A folder on a disk that is not connected is skipped quietly: its
+    /// sounds stay as they are, and the sidebar and Library Health say it is not connected.
+    @discardableResult
+    private func scan(_ paths: [String], suggest makeSuggestions: Bool = true, requested: Bool = true) async -> (scanned: [String], notConnected: [String])? {
+        guard let indexer, !isScanning else { return nil }
+        isScanning = true
+        defer { isScanning = false }
+        var scanned: [String] = [], notConnected: [String] = []
+
+        for path in paths {
+            let started = Date()
+            let name = (path as NSString).lastPathComponent
+            let activity = beginActivity(.scan, title: String(localized: "Scanning"), detail: name, unit: String(localized: "files"))
+            do {
+                let summary = try await indexer.index(folder: URL(fileURLWithPath: path), requested: requested) { [weak self] seen, expected in
+                    Task { @MainActor [weak self] in self?.advanceActivity(activity, done: seen, total: expected) }
+                }
+                let changes = [(String(localized: "added"), summary.added), (String(localized: "updated"), summary.updated),
+                               (String(localized: "moved"), summary.moved), (String(localized: "missing"), summary.missing)]
+                    .filter { $0.1 > 0 }.map { "\(ListText.count($0.1)) \($0.0)" }
+                finishActivity(activity, summary: String(localized: "Scanned \(name): \(changes.isEmpty ? String(localized: "nothing new") : changes.joined(separator: ", "))"))
+                if makeSuggestions, summary.added > 0, let repository {
+                    let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+                    if let rootID = try repository.libraryRoots().first(where: { $0.path == resolved })?.id {
+                        await suggest(rootID: rootID, since: started)
+                    }
+                }
+                if summary.added + summary.updated + summary.moved + summary.missing > 0 {
+                    record("scan", "Scanned \((path as NSString).lastPathComponent): \(summary.added) added, "
+                        + "\(summary.updated) updated, \(summary.moved) moved, \(summary.missing) missing")
+                }
+                scanned.append(name)
+            } catch IndexError.folderNotFound {
+                finishActivity(activity, summary: String(localized: "\(name) is not connected: left as it was"))
+                notConnected.append(name)
+            } catch {
+                finishActivity(activity, summary: String(localized: "Could not scan \(name)"))
+                errorMessage = error.localizedDescription
+            }
+            markCatalogChanged()
+            refresh()
+        }
+        applyFreesoundCredits()
+        return (scanned, notConnected)
+    }
+
+    // MARK: - Freesound
+
+    /// A file downloaded from Freesound: its author and licence go to the catalogue once a scan has it.
+    func noteFreesoundDownload(_ file: URL, sound: FreesoundSound) {
+        var credits = UserDefaults.standard.dictionary(forKey: Prefs.freesoundCredits) as? [String: [String]] ?? [:]
+        credits[file.resolvingSymlinksInPath().standardizedFileURL.path] = [sound.sourceText, "\(sound.licenseName) (\(sound.license))"]
+        UserDefaults.standard.set(credits, forKey: Prefs.freesoundCredits)
+    }
+
+    /// Brings a download into the library: rescans its scanned folder, or, outside them, offers to import its folder.
+    /// True when it is in the library now.
+    @discardableResult
+    func importFreesoundDownload(_ file: URL) async -> Bool {
+        guard let repository, let roots = try? repository.libraryRoots() else { return false }
+        if let root = roots.first(where: { LibraryPath.isInside(file.path, root: $0.path) }) {
+            await scan([root.path])
+            return true
+        }
+        await addFolder(file.deletingLastPathComponent())
+        return false
+    }
+
+    /// Adds an online library, or changes the one with the same id, and shows it.
+    func saveOnlineLibrary(_ online: OnlineLibrary) {
+        if let index = onlineLibraries.firstIndex(where: { $0.id == online.id }) {
+            onlineLibraries[index] = online
+        } else {
+            onlineLibraries.append(online)
+        }
+        OnlineLibraries.save(onlineLibraries)
+        isShowingBench = false
+        onlineLibrary = online
+    }
+
+    func removeOnlineLibrary(_ online: OnlineLibrary) {
+        onlineLibraries.removeAll { $0.id == online.id }
+        OnlineLibraries.save(onlineLibraries)
+        if onlineLibrary?.id == online.id { onlineLibrary = nil }
+    }
+
+    /// A file downloaded from a website: its source is kept for the catalogue (as for Freesound), then it comes in.
+    func importOnlineDownload(_ file: URL, from online: OnlineLibrary) async {
+        var credits = UserDefaults.standard.dictionary(forKey: Prefs.freesoundCredits) as? [String: [String]] ?? [:]
+        credits[file.resolvingSymlinksInPath().standardizedFileURL.path] = [
+            "\(online.name) · \(online.url.absoluteString)", String(localized: "See the terms of \(online.name)"),
+        ]
+        UserDefaults.standard.set(credits, forKey: Prefs.freesoundCredits)
+        record("online", String(localized: "Downloaded “\(file.lastPathComponent)” from \(online.name)"))
+        await importFreesoundDownload(file)
+    }
+
+    private func applyFreesoundCredits() {
+        guard let repository,
+              let credits = UserDefaults.standard.dictionary(forKey: Prefs.freesoundCredits) as? [String: [String]], !credits.isEmpty,
+              let applied = try? repository.applyCredits(credits), !applied.isEmpty else { return }
+        UserDefaults.standard.set(credits.filter { !applied.contains($0.key) }, forKey: Prefs.freesoundCredits)
+        markCatalogChanged()
+    }
+
+    // MARK: - Library health
+
+    /// What needs a look: folders not connected, missing files, and new and changed sounds not seen yet.
+    var healthIssueCount: Int {
+        volumes.values.filter { $0 == .unavailable }.count + missingCount + newSinceSeen + changedSinceSeen
+    }
+
+    func show(_ filter: ChangeFilter) {
+        clearFilters()
+        changeFilter = filter
+        isShowingHealth = false
+        refresh()
+    }
+
+    func clearChangeFilter() {
+        changeFilter = nil
+        refresh()
+    }
+
+    /// The new and changed sounds have been looked at: counting starts again from now.
+    func markChangesSeen() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Prefs.healthSeenAt)
+        if changeFilter != nil { changeFilter = nil }
+        refresh()
+    }
+
+    /// Asks for a folder and looks through it, subfolders included, for the files of the missing sounds.
+    func searchForMissing() {
+        guard let repository, let wanted = try? repository.missingWanted(), !wanted.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Search for Missing Files"
+        panel.message = "Choose a folder to look through, with everything inside it, for the \(ListText.count(wanted.count)) missing files."
+        panel.prompt = "Search"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        Task {
+            let activity = beginActivity(.scan, title: String(localized: "Searching for missing files"), detail: folder.lastPathComponent, unit: String(localized: "files"))
+            let matches = await Task.detached(priority: .userInitiated) {
+                MissingFinder.find(wanted, in: folder) { looked in
+                    Task { @MainActor in self.advanceActivity(activity, done: looked) }
+                }
+            }.value
+            finishActivity(activity, summary: String(localized: "Found \(ListText.count(matches.count)) of \(ListText.count(wanted.count)) missing files"))
+            let roots = (try? repository.libraryRoots()) ?? []
+            let inside = matches.filter { match in roots.contains { LibraryPath.isInside(match.url.path, root: $0.path) } }
+            missingSearch = MissingSearch(folder: folder, wanted: wanted.count, matches: inside,
+                                          outside: matches.count - inside.count)
+        }
+    }
+
+    /// Looks for the same Music track in several files (Full analysis must have run) and opens the duplicates window.
+    func findDuplicates() {
+        guard let repository, !isFindingDuplicates else { return }
+        isFindingDuplicates = true
+        Task {
+            defer { isFindingDuplicates = false }
+            let groups = await Task.detached(priority: .userInitiated) { try? repository.duplicateGroups() }.value ?? []
+            var filters = SearchFilters()
+            filters.soundIDs = Set(groups.flatMap { $0 })
+            let found = (try? repository.search(SearchQuery(), filters: filters, limit: 1_000_000)) ?? []
+            let byID = Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+            duplicates = groups.map { $0.compactMap { byID[$0] } }.filter { $0.count > 1 }
+            record("duplicates", "Found \(duplicates?.count ?? 0) Music tracks in more than one file")
+        }
+    }
+
+    /// Takes the other copies of each group out of the library (hidden, files untouched; Hidden Clips gives them back).
+    func keepOnly(_ keepers: [Sound], of groups: [[Sound]]) {
+        let keep = Set(keepers.map(\.id))
+        let others = groups.flatMap { $0 }.filter { !keep.contains($0.id) }
+        guard !others.isEmpty else { return }
+        hide(others)
+        duplicates = duplicates?.compactMap { group in
+            groups.contains(group) ? nil : group
+        }
+    }
+
+    /// Points every found sound at its file, in one go.
+    func relocateAll(_ search: MissingSearch) {
+        missingSearch = nil
+        guard let indexer, !search.matches.isEmpty else { return }
+        Task {
+            var done = 0, failed = 0
+            for match in search.matches {
+                do {
+                    try await indexer.relocate(soundID: match.soundID, to: match.url)
+                    done += 1
+                } catch {
+                    failed += 1
+                }
+            }
+            record("missing", "Found again \(done) missing files in \(search.folder.lastPathComponent)"
+                   + (failed > 0 ? " (\(failed) could not be relocated)" : ""))
+            markCatalogChanged()
+            refresh()
+            await analyzePending()
+        }
+    }
+}
+
+/// What the last check of every folder found.
+struct LibraryCheck {
+    let date: Date
+    let duration: TimeInterval
+    let scanned: [String]
+    let notConnected: [String]
+}
+
+/// Library Health's "Show": the sounds added, or changed, since a moment.
+struct ChangeFilter: Equatable {
+    var added: Date?
+    var changed: Date?
+}
+
+/// A search for missing files: what it found inside the library's folders, and how many it found outside them
+/// (those cannot be relocated until their folder is imported).
+struct MissingSearch: Identifiable {
+    let id = UUID()
+    let folder: URL
+    let wanted: Int
+    let matches: [MissingFinder.Match]
+    let outside: Int
+}

@@ -237,3 +237,31 @@ U da decidere; "Importa e rivedi" nel pannello di import, "Metti sul banco" nel 
 sidebar con contatore. Stampa solo su richiesta: regioni in WAV 24 bit nuovi, modifiche dentro i file (originali nel
 Cestino), scarti nel Cestino. Schema v20. Testato: catalogo, controllo, stampa (con un cestino di prova, non quello
 vero); non provati a mano né il riconoscimento vocale né la vista del banco.
+
+## Verso la beta (02/11/2026)
+
+Fatto: commit di tutto il lavoro (da72a2a; Link non è nel commit); Ableton Link tolto, resta il MIDI clock (al suo posto
+arriverà il Bridge); versione 0.9; pagina Scorciatoie con set SoundFinder, Ableton Live, DaVinci Resolve; guida nel menu
+Aiuto; nomi per VoiceOver sui comandi principali; Sparkle integrato ma spento; report di crash dopo un blocco, con invio
+via Mail solo su scelta.
+
+Da fare: repository per le versioni, chiave di Sparkle e indirizzo per i crash; privacy e condizioni (aspettano nome di
+chi pubblica, email, gratis o a pagamento); prestazioni (righe su richiesta, FSEvents, conteggi); AI da scegliere;
+Bridge VST3 e Audio Unit, prima tempo poi audio. I tasti nei menu e la vista del banco non sono provati a mano.
+
+## SoundFinder Bridge, passo 1 (02/11/2026)
+
+Scritti: canale in memoria condivisa (`Bridge/shared/sf_bridge.h`, testato da `Tests/SyncTests`), sorgente di tempo
+nell'app, plug-in VST3 e Audio Unit, finto host di prova, `Bridge/build.sh`. Non ancora compilati né provati i plug-in:
+il controllo di sicurezza della sessione ha fermato il build; va lanciato a mano `Bridge/build.sh --test`. Nessuna prova
+in una DAW. Passo 2 (audio nella traccia) da fare.
+
+## SoundFinder Bridge, passo 2 (03/11/2026)
+
+Fatto: il Bridge è uno strumento (VST3 Instrument|Sampler, Audio Unit `aumu`), senza ingresso audio, uscita stereo.
+Quando c'è un Bridge nella DAW SoundFinder suona solo lì (scelta: "Solo nella DAW"), tornando alle casse del Mac pochi
+secondi dopo che la DAW se ne va; tutti i Bridge del progetto suonano (scelta: "Tutti"). Il motore del player rende alla
+frequenza della DAW, a passo col suo clock, circa 43 ms avanti, in un anello condiviso; il play sulla battuta cade sul
+frame. Il menu dell'uscita lo mostra. Verificato: `Tests/run.sh` 1123 controlli, 0 errori (anello, sincronia, andata e
+ritorno); finto host VST3 ALL OK (due istanze, stesso frame); `auval` AU VALIDATION SUCCEEDED. Non provato in una DAW
+vera. REAPER con anticipative FX: va armata o monitorata la traccia.

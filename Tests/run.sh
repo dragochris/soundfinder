@@ -10,6 +10,7 @@ trap 'rm -rf "$OUT"' EXIT
 
 # Same language mode as the Xcode target: Swift 5, main-actor isolation by default.
 swiftc -swift-version 5 -default-isolation MainActor -parse-as-library -module-name SoundFinderTests \
+    -import-objc-header "$HERE/../Bridge/shared/sf_bridge.h" \
     "$SRC"/Models/*.swift "$SRC"/Services/*.swift "$SRC"/Services/*/*.swift \
     "$HERE"/*.swift \
     -o "$OUT/SoundFinderTests" 2> >(grep -v "deprecated" | grep -E "error|warning: unre" >&2 || true)

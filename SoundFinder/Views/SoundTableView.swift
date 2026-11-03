@@ -168,7 +168,7 @@ struct SoundActionMenuItems: View {
             Button("Restore to Library") { library.restore(sounds) }
         } else {
             Button("Remove from Library") { library.hide(sounds) }
-                .keyboardShortcut(.delete, modifiers: .command)   // shown in the menu; the list handles the key
+                .shortcut(.remove)   // shown in the menu; the list handles the key
         }
     }
 }

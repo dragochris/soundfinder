@@ -47,10 +47,6 @@ nonisolated final class MIDIClockSource: TempoSource, @unchecked Sendable {
         }
     }
 
-    var connections: Int {
-        state.withLock { $0.lastTick != 0 && hostSeconds(mach_absolute_time() - $0.lastTick) < 1 ? 1 : 0 }
-    }
-
     private func receive(_ list: UnsafePointer<MIDIEventList>) {
         for packet in list.unsafeSequence() {
             let words = packet.words()

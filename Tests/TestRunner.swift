@@ -18,7 +18,7 @@ struct TestRunner {
             schemaV16: URL(fileURLWithPath: arguments[10]), schemaV17: URL(fileURLWithPath: arguments[11]),
             schemaV18: URL(fileURLWithPath: arguments[12]),
             schemaV19: URL(fileURLWithPath: arguments[13]))
-        for (name, body) in identityTests + playerTests + catalogTests + importTests + loudnessTests + organisationTests + masterTests + listTests + structureTests + reviewTests + healthTests + musicTests + renameTests + spatialTests + syncTests + freesoundTests + stemsTests + editTests + powerTests + usesTests + shareTests + cloudTests + importSheetTests + benchTests {
+        for (name, body) in identityTests + playerTests + catalogTests + importTests + loudnessTests + organisationTests + masterTests + listTests + structureTests + reviewTests + healthTests + musicTests + renameTests + spatialTests + syncTests + freesoundTests + stemsTests + editTests + powerTests + usesTests + shareTests + cloudTests + importSheetTests + benchTests + shortcutTests {
             let before = failures
             do {
                 try await body(context)

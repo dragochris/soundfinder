@@ -26,6 +26,9 @@ nonisolated enum PlaybackError: LocalizedError {
 /// (gain in dB, mute, an optional safety limiter, a meter on what leaves) follows the listening options; the
 /// plug-in slot passes the sound through until an Audio Unit is put there.
 ///
+/// While a SoundFinder Bridge plug-in is in the DAW, the same graph renders for it instead of the Mac's output
+/// (`setBridge`, `BridgeOutput`): at the DAW's sample rate, paced by its clock, heard on its tracks.
+///
 /// No clicks: a play that starts inside the file fades in over a few milliseconds, one that ends inside it
 /// fades out, and a loop crosses over from its end to its start. What was playing when something else
 /// starts, or when it pauses or stops, fades out through its fader (a mixer smooths a volume change over
@@ -145,6 +148,7 @@ final class PlaybackEngine {
     }
 
     deinit {
+        bridge?.stop()
         muteRamp?.invalidate()
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         engine.stop()
@@ -212,7 +216,7 @@ final class PlaybackEngine {
     /// Mute and unmute glide over 60 ms (raised cosine, in small steps the mixer smooths further) instead of cutting.
     private func rampMute(to target: Float) {
         muteRamp?.invalidate()
-        guard !engine.isInManualRenderingMode else {
+        guard !rendersForTests else {
             muteMixer.outputVolume = target
             return
         }
@@ -245,22 +249,26 @@ final class PlaybackEngine {
         let wasPlaying = isPlaying
         let position = self.position
         if wasPlaying { stopNow() }
-        engine.detach(slot)
-        let replacement: AVAudioNode = unit ?? AVAudioMixerNode()
-        engine.attach(replacement)
-        slot = replacement
-        try connectMasterChain()
+        try graph {
+            engine.detach(slot)
+            let replacement: AVAudioNode = unit ?? AVAudioMixerNode()
+            engine.attach(replacement)
+            slot = replacement
+            try connectMasterChain()
+        }
         if wasPlaying, let last = lastRequest { try play(from: position, region: last.region, loop: last.loop) }
     }
 
     /// gain → plug-in slot → master gain → limiter → mute → main mixer.
     private func connectMasterChain() throws {
         let chain: [AVAudioNode] = [gainUnit, slot, masterGainUnit, limiter, muteMixer]
-        for node in chain { engine.disconnectNodeOutput(node) }
-        for (from, to) in zip(chain, chain.dropFirst()) {
-            try connect(from, to: to, format: stereoFormat)
+        try graph {
+            for node in chain { engine.disconnectNodeOutput(node) }
+            for (from, to) in zip(chain, chain.dropFirst()) {
+                try connect(from, to: to, format: stereoFormat)
+            }
+            try connect(muteMixer, to: engine.mainMixerNode, format: stereoFormat)
         }
-        try connect(muteMixer, to: engine.mainMixerNode, format: stereoFormat)
     }
 
     private func installMeterTap() {
@@ -406,7 +414,13 @@ final class PlaybackEngine {
                     completionCallbackType: .dataPlayedBack, completionHandler: finished)
             }
         }
-        if let hostTime {
+        if let hostTime, let bridge {
+            // the DAW's moment, on the engine's timeline (too close to make: at once)
+            if let sample = bridge.sampleTime(forHostTime: hostTime) {
+                player.play(at: AVAudioTime(sampleTime: sample, atRate: bridge.sampleRate))
+                return
+            }
+        } else if let hostTime {
             player.play(at: AVAudioTime(hostTime: hostTime))
             return
         }
@@ -485,6 +499,7 @@ final class PlaybackEngine {
 
     private func playFinished(token: Int) {
         guard generation == token else { return }
+        bridge?.rest()
         player.stop()
         plan = nil
         isPaused = false
@@ -499,6 +514,7 @@ final class PlaybackEngine {
         guard isPlaying else { return }
         lastPosition = position
         isPaused = true
+        bridge?.rest()
         let node = player
         faders[active].outputVolume = 0
         let work = DispatchWorkItem { [weak self] in
@@ -528,6 +544,7 @@ final class PlaybackEngine {
     func stop() {
         generation += 1
         pendingPause?.cancel()
+        bridge?.rest()
         retire()
         plan = nil
         isPaused = false
@@ -538,6 +555,7 @@ final class PlaybackEngine {
     private func stopNow() {
         generation += 1
         pendingPause?.cancel()
+        bridge?.rest()
         for node in players { node.stop() }
         resetEffects()
         plan = nil
@@ -559,7 +577,7 @@ final class PlaybackEngine {
             return
         }
         faders[active].outputVolume = 0
-        if engine.isInManualRenderingMode {
+        if rendersForTests {
             node.stop()   // offline (tests) there is no time passing to wait for
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.fadeTime) { [weak self] in
@@ -577,27 +595,31 @@ final class PlaybackEngine {
     private func useFreePlayer(format: AVAudioFormat) throws {
         let node = player, fader = faders[active]
         node.stop()
-        node.reset()
-        if connectedFormats[active] != format {
-            engine.disconnectNodeOutput(node)
-            engine.disconnectNodeOutput(fader)
-            do {
-                try connect(node, to: fader, format: format)
-                try connect(fader, to: inputMixer, fromBus: 0, toBus: active, format: format)
-            } catch {
-                throw PlaybackError.engine(error.localizedDescription)
+        try graph {
+            node.reset()
+            if connectedFormats[active] != format {
+                engine.disconnectNodeOutput(node)
+                engine.disconnectNodeOutput(fader)
+                do {
+                    try connect(node, to: fader, format: format)
+                    try connect(fader, to: inputMixer, fromBus: 0, toBus: active, format: format)
+                } catch {
+                    throw PlaybackError.engine(error.localizedDescription)
+                }
+                connectedFormats[active] = format
             }
-            connectedFormats[active] = format
+            fader.outputVolume = 1
+            fader.reset()
         }
-        fader.outputVolume = 1
-        fader.reset()
     }
 
     /// Flushes what the mixers and effects still hold, so the next sound does not start with the tail of
     /// the previous one.
     private func resetEffects() {
-        for node in [inputMixer, timePitch, stereoMixer, monoMixer, sumMixer, gainUnit, slot, masterGainUnit, limiter, muteMixer] {
-            node.reset()
+        graph {
+            for node in [inputMixer, timePitch, stereoMixer, monoMixer, sumMixer, gainUnit, slot, masterGainUnit, limiter, muteMixer] {
+                node.reset()
+            }
         }
     }
 
@@ -636,8 +658,54 @@ final class PlaybackEngine {
 
     // MARK: - Engine
 
-    /// Plays to an output device (false for the offline engine of the tests).
+    /// Plays to an output device (false for the offline engine of the tests, and while playing through the Bridge).
     var isLive: Bool { !engine.isInManualRenderingMode }
+
+    /// The offline engine of the tests: no time passes between renders.
+    private var rendersForTests: Bool { engine.isInManualRenderingMode && bridge == nil }
+
+    // MARK: - SoundFinder Bridge
+
+    /// Set while the sound goes to the Bridge plug-ins in the DAW.
+    private(set) var bridge: BridgeOutput?
+
+    /// Sends the sound to the Bridge plug-ins through `shared`, at the DAW's `sampleRate`, or back to the Mac's
+    /// output (nil). Stops what is playing; the file stays loaded.
+    func setBridge(_ shared: UnsafeMutablePointer<sf_bridge_shared>?, sampleRate: Double = 0) throws {
+        guard !rendersForTests else { return }
+        stopNow()
+        bridge?.stop()
+        bridge = nil
+        cancelIdleStop()
+        engine.stop()
+        if engine.isInManualRenderingMode { engine.disableManualRenderingMode() }
+        defer {
+            installMeterTap()
+            installLimiterTap()
+            meter.reset()
+        }
+        guard let shared, sampleRate > 0, let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
+            if let uid = UserDefaults.standard.string(forKey: Prefs.outputDeviceUID) { try? setOutputDevice(uid: uid) }
+            return
+        }
+        do {
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4_096)
+            engine.prepare()
+            try engine.start()
+        } catch {
+            if engine.isInManualRenderingMode { engine.disableManualRenderingMode() }
+            throw PlaybackError.engine(error.localizedDescription)
+        }
+        let output = BridgeOutput(shared: shared, engine: engine, sampleRate: sampleRate)
+        bridge = output
+        output.start()
+    }
+
+    /// Changes to the graph wait while the Bridge renders (with a device, the engine sees to that itself).
+    private func graph<T>(_ body: () throws -> T) rethrows -> T {
+        guard let bridge else { return try body() }
+        return try bridge.paused(body)
+    }
 
     // MARK: - macOS 26 and 27
 
@@ -684,6 +752,7 @@ final class PlaybackEngine {
     private func startEngine() throws {
         cancelIdleStop()
         if let setupError { throw PlaybackError.engine(setupError) }
+        bridge?.wake()
         guard !engine.isRunning else { return }
         do {
             engine.prepare()
@@ -711,7 +780,7 @@ final class PlaybackEngine {
 
     /// Pulls `frames` frames out of an engine created with an `offlineFormat`: one array per channel.
     func renderOffline(frames: Int) throws -> [[Float]] {
-        guard engine.isInManualRenderingMode else { throw PlaybackError.engine("not an offline engine") }
+        guard rendersForTests else { throw PlaybackError.engine("not an offline engine") }
         let format = engine.manualRenderingFormat
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_096) else { throw PlaybackError.unreadable }
         var channels = [[Float]](repeating: [], count: Int(format.channelCount))

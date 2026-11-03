@@ -12,9 +12,6 @@ struct SoundFinderApp: App {
            UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["AppleLanguages"] != nil {
             UserDefaults.standard.removeObject(forKey: "AppleLanguages")
         }
-        // Ableton Link is built into the app (not into the tests): offer it as a tempo source.
-        DAWSync.shared.makeLinkSource = { LinkClock() }
-        if DAWSync.shared.source == .link { DAWSync.shared.reconnect() }
         // in the background SoundFinder keeps only what it uses
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
             PowerPolicy.releaseUnusedMemory()
@@ -30,11 +27,22 @@ struct SoundFinderApp: App {
 
         .commands {
             RevealCommands()
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Updates.shared.check() }
+                    .disabled(!Updates.shared.isConfigured)
+            }
+            CommandGroup(replacing: .help) {
+                GuideButton()
+                Button("Report a Problem…") {
+                    library.crashReport = CrashReports.newest(after: .distantPast)
+                    if library.crashReport == nil { library.errorMessage = String(localized: "There is no crash report on this Mac.") }
+                }
+            }
             CommandGroup(after: .newItem) {
                 Divider()
                 Button("New Catalogue…") { library.newCatalogue() }
                 Button("Open Catalogue…") { library.chooseCatalogue() }
-                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .keyboardShortcut(Shortcuts.shared.combo(for: .openCatalogue)?.keyboardShortcut)
                 Menu("Open Recent Catalogue") {
                     Button("Library (default)") { library.openDefaultCatalogue() }
                     ForEach(library.recentCatalogues, id: \.self) { url in
@@ -44,7 +52,7 @@ struct SoundFinderApp: App {
             }
             CommandGroup(after: .undoRedo) {
                 Button(library.undoableSummary.map { String(localized: "Undo “\($0)”") } ?? String(localized: "Undo Library Change")) { library.undoLast() }
-                    .keyboardShortcut("z", modifiers: [.command, .option])
+                    .keyboardShortcut(Shortcuts.shared.combo(for: .undo)?.keyboardShortcut)
                     .disabled(library.undoableSummary == nil)
             }
             CommandGroup(after: .windowArrangement) {
@@ -52,7 +60,7 @@ struct SoundFinderApp: App {
             }
             CommandGroup(after: .sidebar) {
                 Button(MiniPlayer.shared.isOpen ? "Close Mini Player" : "Mini Player") { MiniPlayer.shared.toggle() }
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                    .keyboardShortcut(Shortcuts.shared.combo(for: .miniPlayer)?.keyboardShortcut)
             }
             // Presets can be applied from the keyboard: ⌥⌘1 … ⌥⌘9.
             CommandMenu("Presets") {
@@ -64,6 +72,10 @@ struct SoundFinderApp: App {
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option])
                 }
             }
+        }
+
+        Window("SoundFinder Guide", id: "guide") {
+            GuideView()
         }
 
         Window("Loudness", id: "loudness") {
@@ -82,13 +94,22 @@ struct SoundFinderApp: App {
     }
 }
 
+/// Help ▸ SoundFinder Guide.
+private struct GuideButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("SoundFinder Guide") { openWindow(id: "guide") }
+    }
+}
+
 /// Window ▸ Log (⌥⌘L).
 private struct LogWindowButton: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Button("Log") { openWindow(id: "log") }
-            .keyboardShortcut("l", modifiers: [.command, .option])
+            .keyboardShortcut(Shortcuts.shared.combo(for: .log)?.keyboardShortcut)
     }
 }
 
@@ -99,7 +120,7 @@ private struct RevealCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("Show in Finder") { reveal?() }
-                .keyboardShortcut("r", modifiers: .command)
+                .keyboardShortcut(Shortcuts.shared.combo(for: .showInFinder)?.keyboardShortcut)
                 .disabled(reveal == nil)
         }
     }

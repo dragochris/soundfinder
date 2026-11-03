@@ -101,6 +101,54 @@ final class AudioPlayer {
         }
     }
 
+    /// A SoundFinder Bridge plug-in is in the DAW: the sound plays there, on its track, instead of through the Mac's
+    /// output. Looked for when a sound starts, and every second while it is so (no checking while nothing plays).
+    private(set) var isPlayingInDAW = false
+    @ObservationIgnored private let bridgeWatch: BridgeWatch
+    @ObservationIgnored private var bridgeTimer: Timer?
+    /// Looks in a row the Bridge was not there.
+    @ObservationIgnored private var bridgeMisses = 0
+
+    /// Goes to the Bridge when one has come, back to the Mac's output when it has gone for a few seconds. What was
+    /// playing goes on from where it was when `restart` is on.
+    func followBridge(restart: Bool = true) {
+        guard engine.isLive || engine.bridge != nil else { return }
+        let rate = bridgeWatch.sampleRate()
+        if let rate {
+            bridgeMisses = 0
+            if engine.bridge?.sampleRate != rate { route(to: rate, restart: restart) }
+        } else if engine.bridge != nil {
+            bridgeMisses += 1
+            if bridgeMisses >= 3 { route(to: nil, restart: restart) }
+        }
+    }
+
+    private func route(to sampleRate: Double?, restart: Bool) {
+        let wasPlaying = isPlaying, position = currentTime, sound = loadedSound
+        engine.stop()
+        isPlaying = false
+        stopTimer()
+        do {
+            try engine.setBridge(sampleRate == nil ? nil : bridgeWatch.shared, sampleRate: sampleRate ?? 0)
+        } catch {
+            errorMessage = error.localizedDescription
+            try? engine.setBridge(nil)
+        }
+        isPlayingInDAW = engine.bridge != nil
+        bridgeMisses = 0
+        bridgeTimer?.invalidate()
+        bridgeTimer = nil
+        if isPlayingInDAW {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.followBridge() }
+            }
+            timer.tolerance = 0.3
+            RunLoop.main.add(timer, forMode: .common)
+            bridgeTimer = timer
+        }
+        if restart, wasPlaying, let sound { start(sound, from: position, keepSelection: true) }
+    }
+
     /// What leaves the master output, for the meter (read it at frame rate; it is not observed).
     var meter: LiveMeter { engine.meter }
     /// What reaches the limiter, for its light (read it at frame rate).
@@ -216,9 +264,12 @@ final class AudioPlayer {
     @ObservationIgnored private var overrides: [Int64: URL] = [:]
     @ObservationIgnored private var requestToken = 0
 
-    /// - Parameter engine: tests pass one that renders into memory.
-    init(engine: PlaybackEngine = PlaybackEngine()) {
+    /// - Parameters:
+    ///   - engine: tests pass one that renders into memory.
+    ///   - bridge: tests pass a Bridge block of their own.
+    init(engine: PlaybackEngine = PlaybackEngine(), bridge: BridgeWatch = BridgeWatch()) {
         self.engine = engine
+        bridgeWatch = bridge
         isMono = defaults.bool(forKey: Prefs.monoListening)
         normalizes = defaults.bool(forKey: Prefs.normalizeListening)
         matchesLoudness = defaults.bool(forKey: Prefs.matchLoudness)
@@ -461,6 +512,7 @@ final class AudioPlayer {
         }
         requestToken += 1
         isPreparing = false
+        followBridge(restart: false)
         do {
             guard try load(sound, keepSelection: keepSelection) else {
                 prepareCopy(for: sound, from: time, keepSelection: keepSelection)

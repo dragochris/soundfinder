@@ -56,7 +56,7 @@ struct ContentView: View {
             // Auto Play: selecting a sound auditions it right away.
             if autoPlay, let sound = selectedSound { player.play(sound) }
         }
-        .onKeyPress(.space) {
+        .onPlayPauseKey {
             guard let sound = selectedSound else { return .ignored }
             player.toggle(sound)
             return .handled
@@ -109,6 +109,7 @@ struct ContentView: View {
         .task {
             try? await Task.sleep(for: .milliseconds(200))   // once the window is up
             LegacyDockFrame.restore()
+            library.crashReport = CrashReports.unseen()
             await library.rescanAll(requested: false)
         }
         .frame(minWidth: 1000, minHeight: 640)
@@ -161,6 +162,9 @@ struct ContentView: View {
             }
             .sheet(isPresented: Binding(get: { library.isPrintingBench }, set: { library.isPrintingBench = $0 })) {
                 BenchPrintSheet()
+            }
+            .sheet(isPresented: Binding(get: { library.crashReport != nil }, set: { if !$0 { library.crashReport = nil } })) {
+                if let report = library.crashReport { CrashReportSheet(report: report) }
             }
             .sheet(isPresented: Binding(get: { library.isShowingFreesoundSettings }, set: { library.isShowingFreesoundSettings = $0 })) {
                 VStack(spacing: 0) {

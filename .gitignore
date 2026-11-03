@@ -8,3 +8,7 @@ backups/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# the plug-in SDKs, fetched by Bridge/build.sh, and what it builds
+Bridge/ThirdParty/
+Bridge/build/

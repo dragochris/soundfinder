@@ -45,7 +45,7 @@ struct LargePlayerView: View {
         .environment(\.display, display)
         .focusable()
         .focusEffectDisabled()
-        .onKeyPress(.space) {
+        .onPlayPauseKey {
             guard let sound else { return .ignored }
             player.toggle(sound)
             return .handled

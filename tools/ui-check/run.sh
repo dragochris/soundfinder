@@ -12,7 +12,8 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
 # The whole app except its entry point, plus the check's own.
-FILES=$(find "$SRC" -name '*.swift' ! -name 'SoundFinderApp.swift' ! -path '*/Link/*')
+FILES=$(find "$SRC" -name '*.swift' ! -name 'SoundFinderApp.swift' ! -name 'Updates.swift')
 swiftc -swift-version 5 -default-isolation MainActor -parse-as-library -module-name SoundFinder \
+    -import-objc-header "$HERE/../../Bridge/shared/sf_bridge.h" \
     $FILES "$HERE/main.swift" -o "$OUT/uicheck" 2> >(grep -E "error" >&2 || true)
 SOUNDFINDER_DATA_DIR="$1" "$OUT/uicheck"

@@ -57,7 +57,9 @@ private func testMasterChain(_ ctx: Context) async throws {
     try engine.play(from: 3)
     let unlimited = try await render(engine, frames: 8_192)
     check((unlimited[0].suffix(1_000).max() ?? 0) > 1.5, "without the limiter it goes over")
-    check(engine.limiterMeter.reduction() > 3, "the limiter's light sees how far over it goes: \(engine.limiterMeter.reduction()) dB")
+    // read at the moment the audio came in: it falls back in real time, and a busy Mac takes a while to get here
+    let reduction = engine.limiterMeter.reduction(at: engine.limiterMeter.lastUpdate)
+    check(reduction > 3, "the limiter's light sees how far over it goes: \(reduction) dB")
     engine.stop()
 }
 

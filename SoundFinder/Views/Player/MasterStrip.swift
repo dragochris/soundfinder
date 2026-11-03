@@ -19,6 +19,7 @@ struct MasterStrip: View {
             .toggleStyle(.button)
             .tint(player.isMuted ? .red : nil)
             .help(Text(player.isMuted ? "Unmute the output" : "Mute the output"))
+            .accessibilityLabel(Text(player.isMuted ? "Unmute the output" : "Mute the output"))
 
             VStack(spacing: 2) {
                 MeterFader(width: compact ? 80 : 140)
@@ -41,6 +42,10 @@ struct MasterStrip: View {
                 PluginSlotMenu()
 
                 Menu {
+                    if player.isPlayingInDAW {
+                        Text("Playing in the DAW, through SoundFinder Bridge")
+                        Divider()
+                    }
                     Toggle(isOn: Binding(get: { player.outputDeviceUID == nil }, set: { _ in player.setOutputDevice(nil) })) {
                         Label { Text("System Output") } icon: { DeviceIcon.image(systemDevice?.kind ?? .builtInSpeakers) }
                     }
@@ -51,11 +56,16 @@ struct MasterStrip: View {
                         }
                     }
                 } label: {
-                    DeviceIcon.image(currentDevice?.kind ?? .builtInSpeakers)
+                    if player.isPlayingInDAW {
+                        Image(systemName: "pianokeys")
+                    } else {
+                        DeviceIcon.image(currentDevice?.kind ?? .builtInSpeakers)
+                    }
                 }
                 .menuStyle(.button)
                 .fixedSize()
                 .help(Text("Where SoundFinder plays: \(deviceName)"))
+                .accessibilityLabel(Text("Where SoundFinder plays: \(deviceName)"))
                 .onAppear { devices = OutputDevices.all() }
             }
         }
@@ -72,6 +82,7 @@ struct MasterStrip: View {
     }
 
     private var deviceName: String {
+        if player.isPlayingInDAW { return String(localized: "the DAW, through SoundFinder Bridge") }
         guard let uid = player.outputDeviceUID else { return String(localized: "System Output") }
         return devices.first { $0.uid == uid }?.name ?? String(localized: "Output")
     }

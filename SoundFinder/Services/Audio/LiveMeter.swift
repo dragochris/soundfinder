@@ -165,12 +165,15 @@ nonisolated final class LimiterMeter: @unchecked Sendable {
         }
     }
 
-    /// dB the limiter is taking off now (0 when under full scale).
-    func reduction() -> Double {
+    /// dB the limiter is taking off at `date` (0 when under full scale).
+    func reduction(at date: Date = Date()) -> Double {
         state.withLock { state in
-            max(state.reduction - Self.releaseRate * min(max(Date().timeIntervalSince(state.updated), 0), 1), 0)
+            max(state.reduction - Self.releaseRate * min(max(date.timeIntervalSince(state.updated), 0), 1), 0)
         }
     }
+
+    /// When the last audio came in: what was measured then has been falling since.
+    var lastUpdate: Date { state.withLock(\.updated) }
 
     func reset() {
         state.withLock { $0 = State() }

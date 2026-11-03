@@ -53,7 +53,7 @@ nonisolated enum Prefs {
     static let playerHeight = "playerHeight"
     /// Listen in binaural; the speaker layout per channel count ("binauralLayout6").
     static let binauralListening = "binauralListening"
-    /// Where the DAW's tempo comes from (off, MIDI clock, Ableton Link), and whether previews follow it.
+    /// Where the DAW's tempo comes from (off or MIDI clock), and whether previews follow it.
     static let tempoSource = "tempoSource"
     /// Freesound: switched on (off by default), where downloads go, and the credits waiting for their files.
     static let freesoundEnabled = "freesoundEnabled"
@@ -66,6 +66,10 @@ nonisolated enum Prefs {
     static let powerMode = "powerMode"
     /// What is shared with friends (`ShareSettings`, JSON).
     static let sharing = "sharing"
+    /// The keyboard shortcuts: the preset chosen and the changes made to it (`Shortcuts`, JSON).
+    static let shortcuts = "shortcuts"
+    /// Until when crash reports were already looked at.
+    static let lastCrashSeen = "lastCrashSeen"
     /// The `demucs` command for stems, when it is not where pip, pipx or Homebrew put it.
     static let demucsPath = "demucsPath"
     static let syncTempo = "syncTempo"

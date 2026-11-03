@@ -16,7 +16,9 @@ struct TransportButtons: View {
                 Image(systemName: "backward.end.fill")
             }
             .help(Text("Back to the start"))
+            .accessibilityLabel(Text("Back to the start"))
             .disabled(sound == nil || player.currentID != sound?.id)
+            .shortcut(.backToStart)
 
             Button {
                 if let sound { player.toggle(sound) }
@@ -26,6 +28,7 @@ struct TransportButtons: View {
                     .frame(width: compact ? 22 : 28)
             }
             .help(Text("Play / Pause (Space)"))
+            .accessibilityLabel(Text("Play / Pause"))
             .disabled(sound == nil || sound?.missing == true)
 
             Button {
@@ -34,13 +37,17 @@ struct TransportButtons: View {
                 Image(systemName: "stop.fill")
             }
             .help(Text("Stop"))
+            .accessibilityLabel(Text("Stop"))
             .disabled(player.currentID == nil)
+            .shortcut(.stop)
 
             Toggle(isOn: $player.isLooping) {
                 Image(systemName: "repeat")
             }
             .toggleStyle(.button)
             .help(Text("Loop the sound, or the selected section"))
+            .accessibilityLabel(Text("Loop"))
+            .shortcut(.loop)
         }
         .buttonStyle(.borderless)
     }
@@ -78,7 +85,7 @@ struct SpeedMenu: View {
     }
 }
 
-/// Following the DAW's tempo: where it comes from (MIDI clock, Ableton Link) and what it is now. The label shows
+/// Following the DAW's tempo, from the Bridge plug-in or MIDI clock, and what it is now. The label shows
 /// the project's tempo while it is followed.
 struct TempoSyncMenu: View {
     let sound: Sound?
@@ -98,14 +105,17 @@ struct TempoSyncMenu: View {
             Toggle("Follow the DAW's Tempo", isOn: $player.syncsTempo)
             Divider()
             Picker("Tempo from", selection: $sync.source) {
+                Text("SoundFinder Bridge").tag(DAWSync.Source.bridge)
                 Text("MIDI Clock").tag(DAWSync.Source.midiClock)
-                Text("Ableton Link").tag(DAWSync.Source.link).disabled(!sync.isAvailable)
                 Divider()
                 Text("Off").tag(DAWSync.Source.off)
             }
             .pickerStyle(.inline)
             Divider()
             Text(status)
+            if sync.source == .bridge {
+                Text("Put the SoundFinder Bridge plug-in on a track of your DAW.")
+            }
             if sync.source == .midiClock {
                 Text("Send MIDI clock from the DAW to “SoundFinder” (or to an IAC bus).")
             }
@@ -125,10 +135,8 @@ struct TempoSyncMenu: View {
     private var status: String {
         switch sync.source {
         case .off: return String(localized: "No tempo source")
+        case .bridge: return sync.bpm.map { String(format: String(localized: "Bridge at %.1f BPM%@"), $0, sync.isPlaying ? String(localized: ", playing") : "") } ?? String(localized: "No Bridge plug-in playing")
         case .midiClock: return sync.bpm.map { String(format: String(localized: "Clock at %.1f BPM%@"), $0, sync.isPlaying ? String(localized: ", playing") : "") } ?? String(localized: "No clock coming in")
-        case .link:
-            let peers = sync.connections == 1 ? String(localized: "1 app") : String(localized: "\(sync.connections) apps")
-            return sync.bpm.map { String(format: String(localized: "Link at %.1f BPM with %@%@"), $0, peers, sync.isPlaying ? String(localized: ", playing") : "") } ?? String(localized: "Link on, no one else yet")
         }
     }
 }
@@ -196,13 +204,16 @@ struct MixControl: View {
         HStack(spacing: 4) {
             Button { display.mix = 0 } label: { Image(systemName: "waveform") }
                 .help(Text("Waveform only"))
+                .accessibilityLabel(Text("Waveform only"))
             Slider(value: Binding(get: { display.mix }, set: { display.mix = MixControl.snapped($0) }), in: 0...1)
                 .frame(width: width)
                 .help(Text("Waveform and spectrogram: both in the middle, one alone at each end"))
             Button { display.mix = 1 } label: { Image(systemName: "chart.bar.xaxis") }
                 .help(Text("Spectrogram only"))
+                .accessibilityLabel(Text("Spectrogram only"))
             Button { isShowingSettings.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                 .help(Text("Spectrogram settings"))
+                .accessibilityLabel(Text("Spectrogram settings"))
                 .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) { SpectrogramSettingsView() }
         }
         .buttonStyle(.borderless)
@@ -255,18 +266,22 @@ struct HorizontalZoomBar: View {
             Spacer()
             Button { display.zoomOut() } label: { Image(systemName: "minus.magnifyingglass") }
                 .disabled(display.zoom <= 1)
-                .keyboardShortcut("-", modifiers: [.command, .option])
+                .shortcut(.zoomOut)
                 .help(Text("Zoom out"))
+                .accessibilityLabel(Text("Zoom out"))
             Slider(value: horizontal, in: 0...1)
                 .frame(width: 110)
                 .disabled(display.duration <= 0)
                 .help(Text("Horizontal zoom"))
+                .accessibilityLabel(Text("Horizontal zoom"))
             Button { display.zoomIn() } label: { Image(systemName: "plus.magnifyingglass") }
                 .disabled(display.zoom >= display.maxZoom)
-                .keyboardShortcut("=", modifiers: [.command, .option])
+                .shortcut(.zoomIn)
                 .help(Text("Zoom in"))
+                .accessibilityLabel(Text("Zoom in"))
             Button("Fit") { display.fit() }
                 .disabled(display.zoom <= 1)
+                .shortcut(.zoomFit)
         }
         .controlSize(.mini)
         .buttonStyle(.borderless)
@@ -295,6 +310,7 @@ struct VerticalZoomBar: View {
                     .controlSize(.mini)
                     .frame(width: max(geometry.size.height, 10))
                     .rotationEffect(.degrees(-90))
+                    .accessibilityLabel(Text("Vertical zoom"))
                     .frame(width: geometry.size.width, height: geometry.size.height)
             }
             .disabled(display.mode == .spectrogram || display.duration <= 0)
@@ -303,6 +319,7 @@ struct VerticalZoomBar: View {
                 .controlSize(.mini)
                 .disabled(display.amplitude <= 1)
                 .help(Text("Reset vertical zoom"))
+                .accessibilityLabel(Text("Reset vertical zoom"))
                 .padding(.bottom, 4)
         }
         .frame(width: 22)

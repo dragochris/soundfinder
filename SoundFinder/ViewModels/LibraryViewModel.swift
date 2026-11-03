@@ -136,6 +136,8 @@ final class LibraryViewModel {
     var benchChecks: [Int64: BenchCheck] = [:]
     var benchRegions: [Int64: [SoundRegion]] = [:]
     var isPrintingBench = false
+    /// A crash report to show (after a crash, or from the Help menu).
+    var crashReport: URL?
     /// What this catalogue shares with friends, and the server that answers them while the app is open.
     var shareSettings = ShareSettings()
     /// Why sharing is not working (the port is taken…), nil when it is fine or off.

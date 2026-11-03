@@ -6,40 +6,37 @@ import Observation
 nonisolated struct TempoState: Equatable, Sendable {
     var bpm: Double
     var isPlaying: Bool
-    /// Beats since the start of the song (or of the Link timeline), at the moment asked for.
+    /// Beats since the start of the song, at the moment asked for.
     var beat: Double
+    /// Quarter notes in a bar: a preview started while the DAW plays waits for the next bar.
+    var beatsPerBar = DAWSync.beatsPerBar
 }
 
-/// Where the DAW's tempo comes from: MIDI clock or Ableton Link.
+/// Where the DAW's tempo comes from.
 nonisolated protocol TempoSource: AnyObject, Sendable {
     func start()
     func stop()
     /// The state at `hostTime` (mach absolute time), nil while nothing has been heard.
     func state(atHostTime hostTime: UInt64) -> TempoState?
-    /// How many others are there (Link peers, or 1 when a clock is coming in).
-    var connections: Int { get }
 }
 
-/// Preview in time with the DAW: the tempo comes from MIDI clock or Ableton Link; a sound with a known tempo is
+/// Preview in time with the DAW: the tempo comes from the Bridge plug-in or MIDI clock; a sound with a known tempo is
 /// stretched to the project's (without changing its pitch) and, while the DAW plays, starts on its next bar.
 @Observable
 final class DAWSync {
     static let shared = DAWSync()
 
     enum Source: String, CaseIterable, Identifiable, Sendable {
-        case off, midiClock, link
+        case off, bridge, midiClock
         var id: String { rawValue }
         var title: String {
             switch self {
             case .off: return String(localized: "Off")
+            case .bridge: return String(localized: "SoundFinder Bridge")
             case .midiClock: return String(localized: "MIDI Clock")
-            case .link: return String(localized: "Ableton Link")
             }
         }
     }
-
-    /// Ableton Link is built separately (C++); the app gives the factory when it has it.
-    @ObservationIgnored var makeLinkSource: (() -> TempoSource)?
 
     var source: Source = .off {
         didSet {
@@ -52,10 +49,9 @@ final class DAWSync {
     /// Updated a few times a second for the interface; the player reads `state(at:)` directly.
     private(set) var bpm: Double?
     private(set) var isPlaying = false
-    private(set) var connections = 0
 
-    /// Beats in a bar: a preview started while the DAW plays waits for the next bar.
-    static let beatsPerBar = 4.0
+    /// Quarter notes in a bar when the source does not say.
+    nonisolated static let beatsPerBar = 4.0
 
     @ObservationIgnored private var active: TempoSource?
     @ObservationIgnored private var timer: Timer?
@@ -65,8 +61,6 @@ final class DAWSync {
         connect()
     }
 
-    var isAvailable: Bool { makeLinkSource != nil }
-
     private func connect() {
         active?.stop()
         active = nil
@@ -74,11 +68,10 @@ final class DAWSync {
         timer = nil
         bpm = nil
         isPlaying = false
-        connections = 0
         switch source {
         case .off: return
+        case .bridge: active = BridgeClock()
         case .midiClock: active = MIDIClockSource()
-        case .link: active = makeLinkSource?()
         }
         active?.start()
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
@@ -86,16 +79,11 @@ final class DAWSync {
         }
     }
 
-    /// Called again once the app has set `makeLinkSource` (Link was chosen before it existed).
-    func reconnect() { connect() }
-
     private func poll() {
         let state = active?.state(atHostTime: mach_absolute_time())
         let rounded = state.map { ($0.bpm * 10).rounded() / 10 }
         if bpm != rounded { bpm = rounded }
         if isPlaying != (state?.isPlaying ?? false) { isPlaying = state?.isPlaying ?? false }
-        let peers = active?.connections ?? 0
-        if connections != peers { connections = peers }
     }
 
     func state(atHostTime hostTime: UInt64 = mach_absolute_time()) -> TempoState? {
@@ -115,7 +103,7 @@ final class DAWSync {
     /// When the next bar starts (host time), while the DAW plays.
     func nextBar(after hostTime: UInt64 = mach_absolute_time()) -> UInt64? {
         guard let state = state(atHostTime: hostTime), state.isPlaying, state.bpm > 0 else { return nil }
-        let bar = Self.beatsPerBar
+        let bar = state.beatsPerBar
         var beatsToGo = (state.beat / bar).rounded(.up) * bar - state.beat
         if beatsToGo < 0.05 { beatsToGo += bar }   // too close to make it: the one after
         let seconds = beatsToGo * 60 / state.bpm

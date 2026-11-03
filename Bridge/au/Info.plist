@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>SoundFinder Bridge</string>
+	<key>CFBundleIdentifier</key><string>com.christiandragopersonalteam.SoundFinder.bridge.au</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>SoundFinder Bridge</string>
+	<key>CFBundlePackageType</key><string>BNDL</string>
+	<key>CFBundleShortVersionString</key><string>0.9</string>
+	<key>CFBundleSignature</key><string>????</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>AudioComponents</key>
+	<array>
+		<dict>
+			<key>description</key><string>SoundFinder Bridge</string>
+			<key>factoryFunction</key><string>BridgeAUFactory</string>
+			<key>manufacturer</key><string>SFnd</string>
+			<key>name</key><string>SoundFinder: SoundFinder Bridge</string>
+			<key>sandboxSafe</key><true/>
+			<key>subtype</key><string>sfBr</string>
+			<key>type</key><string>aumu</string>
+			<key>version</key><integer>2304</integer>
+			<key>tags</key>
+			<array><string>Synthesizer</string><string>Sampler</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

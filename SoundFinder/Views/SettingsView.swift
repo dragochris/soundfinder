@@ -14,6 +14,8 @@ struct SettingsView: View {
                 .tabItem { Label("Performance", systemImage: "gauge.with.dots.needle.67percent") }
             SharingSettings()
                 .tabItem { Label("Sharing", systemImage: "person.2.wave.2") }
+            ShortcutSettings()
+                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
             HistorySettings()
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
             FreesoundSettings()

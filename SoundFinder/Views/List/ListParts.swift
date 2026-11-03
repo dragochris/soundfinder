@@ -55,43 +55,37 @@ final class SoundNSTableView: NSTableView {
         }
     }
 
-    /// Key codes, not characters, so the digits work on every keyboard layout.
-    private static let digitKeyCodes: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
+    /// Does the list command of this key press, as the Shortcuts settings say. False when it is not one.
+    private func perform(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard let combo = KeyCombo(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, flags: flags) else { return false }
+        // Space (unless changed) plays or pauses the selected sound, as in Quick Look.
+        if combo == Shortcuts.shared.combo(for: .playPause), let onSpace {
+            onSpace()
+            return true
+        }
+        guard !selectedRowIndexes.isEmpty, let action = Shortcuts.shared.action(for: combo, in: .list) else { return false }
+        if let rating = action.ratingValue {
+            onRating?(rating)
+        } else if let label = action.labelValue {
+            onLabel?(label)
+        } else if action == .star {
+            onStar?()
+        } else if action == .tag {
+            onTag?()
+        } else {
+            onRemove?()
+        }
+        return true
+    }
 
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        // Space plays or pauses the selected sound, as in Quick Look.
-        if event.keyCode == 49, flags.subtracting(.shift).isEmpty, let onSpace {
-            onSpace()
-            return
-        }
-        // 0–5 rate, ⌥0–⌥7 label (digits, so typing letters still jumps to a name).
-        if let digit = Self.digitKeyCodes[event.keyCode], !selectedRowIndexes.isEmpty {
-            if flags.isEmpty, digit <= 5, let onRating {
-                onRating(digit)
-                return
-            }
-            if flags == .option, digit <= 7, let onLabel {
-                onLabel(digit)
-                return
-            }
-        }
-        super.keyDown(with: event)
+        if !perform(event) { super.keyDown(with: event) }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, !selectedRowIndexes.isEmpty,
-              event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
+        guard window?.firstResponder === self, event.modifierFlags.contains(.command), perform(event) else {
             return super.performKeyEquivalent(with: event)
-        }
-        if event.keyCode == 51 {   // ⌫
-            onRemove?()
-            return true
-        }
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case "s": onStar?()
-        case "t": onTag?()
-        default: return super.performKeyEquivalent(with: event)
         }
         return true
     }

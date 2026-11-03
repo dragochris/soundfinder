@@ -82,6 +82,11 @@ final class WaveformSurfaceView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    // for VoiceOver: what it is and how far the sound has played
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+    override func accessibilityLabel() -> String? { String(localized: "Waveform of \(sound?.displayName ?? "")") }
+    override func accessibilityValue() -> Any? { TimeText.clock(player.currentID == sound?.id ? player.currentTime : 0) }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

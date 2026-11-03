@@ -144,6 +144,7 @@ struct MiniPlayerView: View {
                 }
                 .buttonStyle(.borderless)
                 .help(Text("Large player, full screen"))
+                .accessibilityLabel(Text("Large player, full screen"))
                 Button {
                     NSApp.activate()
                     MiniPlayer.shared.mainWindow?.makeKeyAndOrderFront(nil)
@@ -152,6 +153,7 @@ struct MiniPlayerView: View {
                 }
                 .buttonStyle(.borderless)
                 .help(Text("Show the main window"))
+                .accessibilityLabel(Text("Show the main window"))
             }
             .padding(.leading, 64)   // the window buttons
 
@@ -159,6 +161,7 @@ struct MiniPlayerView: View {
                 HStack(spacing: 6) {
                     Button { step(-1) } label: { Image(systemName: "backward.fill") }
                         .help(Text("Previous sound in the list"))
+                        .accessibilityLabel(Text("Previous sound in the list"))
                     Button {
                         if let sound { player.toggle(sound) }
                     } label: {
@@ -167,9 +170,11 @@ struct MiniPlayerView: View {
                             .frame(width: 26)
                     }
                     .help(Text("Play / Pause (Space)"))
+                    .accessibilityLabel(Text("Play / Pause"))
                     .disabled(sound == nil || sound?.missing == true)
                     Button { step(1) } label: { Image(systemName: "forward.fill") }
                         .help(Text("Next sound in the list"))
+                        .accessibilityLabel(Text("Next sound in the list"))
                 }
                 .buttonStyle(.borderless)
                 MiniWaveform(sound: sound)
@@ -192,7 +197,7 @@ struct MiniPlayerView: View {
         .frame(width: MiniPlayer.size.width, height: MiniPlayer.size.height)
         .focusable()
         .focusEffectDisabled()
-        .onKeyPress(.space) {
+        .onPlayPauseKey {
             guard let sound else { return .ignored }
             player.toggle(sound)
             return .handled

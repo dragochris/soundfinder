@@ -178,24 +178,24 @@ struct BenchView: View {
     private func actions(_ sound: Sound) -> some View {
         HStack(spacing: 10) {
             Button { decideAndMove(.keep, sound) } label: { Label("Keep", systemImage: "checkmark") }
-                .keyboardShortcut("k", modifiers: [])
+                .shortcut(.keep)
                 .tint(.green)
             Button { decideAndMove(.discard, sound) } label: { Label("Discard", systemImage: "xmark") }
-                .keyboardShortcut("x", modifiers: [])
+                .shortcut(.discard)
                 .tint(.red)
             Button("Undecided") { library.decide(.undecided, for: sound) }
-                .keyboardShortcut("u", modifiers: [])
+                .shortcut(.undecided)
             Divider().frame(height: 16)
             Button { if player.currentID == sound.id { library.split(sound, at: player.currentTime) } } label: { Label("Cut at Cursor", systemImage: "scissors") }
-                .keyboardShortcut("s", modifiers: [])
+                .shortcut(.cut)
                 .disabled(player.currentID != sound.id)
                 .help(Text("S: the region under the cursor becomes two (the whole sound, the first time)"))
             Button { library.useTakes(sound) } label: { Label("Takes from Silence", systemImage: "rectangle.split.3x1") }
-                .keyboardShortcut("t", modifiers: [])
+                .shortcut(.takes)
                 .disabled((library.benchChecks[sound.id]?.takes ?? []).isEmpty)
                 .help(Text("T: one region for each take between silences of a second or more"))
             Button { regionFromSelection(sound) } label: { Label("Region from Selection", systemImage: "selection.pin.in.out") }
-                .keyboardShortcut("r", modifiers: [])
+                .shortcut(.region)
                 .disabled(player.currentID != sound.id || player.selection == nil)
             Spacer()
         }

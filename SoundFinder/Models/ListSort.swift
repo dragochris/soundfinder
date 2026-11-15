@@ -48,6 +48,10 @@ nonisolated enum ListSort {
         case "location": return text { $0.info.location }
         case "licence": return text { $0.info.licence }
         case "recorded": return { $0.recordedSort < $1.recordedSort }
+        case "artist": return text { $0.artist }
+        case "album": return text { $0.album }
+        case "genre": return text { $0.genre }
+        case "year": return { ($0.year ?? 0) < ($1.year ?? 0) }
         default: return nil
         }
     }

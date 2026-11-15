@@ -27,11 +27,15 @@ bundle() {   # name of the bundle, its Info.plist, then what to compile
     codesign --force --sign - "$path"
 }
 
-bundle "SoundFinder Bridge.vst3" "$HERE/vst3/Info.plist" -I"$SDK/include" \
-    "$HERE/vst3/bridge_vst3.cpp" "$SDK/pluginterfaces/base/funknown.cpp" -framework CoreFoundation
+# the window (bridge_view.mm): its classes get a name of their own in each bundle
+VIEW=(-fobjc-arc "$HERE/shared/bridge_view.mm" -framework AppKit)
+
+bundle "SoundFinder Bridge.vst3" "$HERE/vst3/Info.plist" -I"$SDK/include" -DSF_VIEW=SFBridgeViewVST3 \
+    "$HERE/vst3/bridge_vst3.cpp" "$SDK/pluginterfaces/base/funknown.cpp" "${VIEW[@]}" -framework CoreFoundation
 
 bundle "SoundFinder Bridge.component" "$HERE/au/Info.plist" -I"$SDK/AudioUnitSDK/include" \
-    "$HERE/au/bridge_au.cpp" "$SDK"/AudioUnitSDK/src/AudioUnitSDK/*.cpp \
+    -DSF_VIEW=SFBridgeViewAU -DSF_VIEW_FACTORY=SFBridgeViewFactoryAU \
+    "$HERE/au/bridge_au.cpp" "$SDK"/AudioUnitSDK/src/AudioUnitSDK/*.cpp "${VIEW[@]}" \
     -framework AudioToolbox -framework AudioUnit -framework CoreAudio -framework CoreFoundation
 
 VST3="$HOME/Library/Audio/Plug-Ins/VST3"

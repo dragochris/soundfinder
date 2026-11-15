@@ -102,6 +102,9 @@ nonisolated extension SoundRepository {
                     EXISTS (SELECT 1 FROM sound_categories sc JOIN categories c ON c.id = sc.category_id
                             WHERE sc.sound_id = ?1 AND c.code = ?2 COLLATE NOCASE)
                     """
+                case .role:
+                    // only for Music, and never over the user's decision
+                    alreadyThere = "(SELECT kind != 'music' OR music_role != '' FROM sounds WHERE id = ?1)"
                 }
                 try db.run(
                     """
@@ -201,7 +204,8 @@ nonisolated extension SoundRepository {
     }
 
     /// Accepts or rejects proposals. Accepting applies them (sets the type, adds the tag, assigns the
-    /// category); accepting a type also sets aside the other types proposed for the same sounds.
+    /// category); accepting a type also sets aside the other types proposed for the same sounds. Track or sample
+    /// is decided either way: rejecting one is choosing the other.
     /// Returns what undoes it all.
     func decide(suggestionIDs ids: [Int64], accept: Bool) throws -> UndoAction {
         var reopened: [Int64] = []
@@ -216,6 +220,17 @@ nonisolated extension SoundRepository {
             let status = accept ? SuggestionStatus.accepted : .rejected
             for row in rows {
                 try db.run("UPDATE suggestions SET status = ? WHERE id = ?", [.int(Int64(status.rawValue)), .int(row.id)])
+            }
+            // track or sample is one or the other: saying no to one is choosing the other
+            let roles = rows.filter { $0.field == .role }
+            if !roles.isEmpty {
+                var previous: [Int64: String] = [:]
+                for row in roles {
+                    guard let role = MusicRole(rawValue: row.value) else { continue }
+                    previous[row.soundID] = try roleState(of: row.soundID)
+                    try writeRole((accept ? role : role.other).rawValue, soundID: row.soundID)
+                }
+                inverses.append(.setRoles(previous))
             }
             guard accept else { return }
 
@@ -263,6 +278,8 @@ nonisolated extension SoundRepository {
                         if (try db.query("SELECT changes()") { $0.int(0) }.first ?? 0) > 0 { added.append(id) }
                     }
                     inverses.append(.unassignCategory(code: value, soundIDs: added))
+                case .role:
+                    break   // done above
                 }
             }
         }
@@ -297,6 +314,8 @@ nonisolated extension SoundRepository {
         case .setKinds(let kinds):
             for (id, kind) in kinds { try writeKind(kind, soundID: id) }
             try applyFolderKinds(rootIDs: rootIDs(of: Array(kinds.keys)))
+        case .setRoles(let roles):
+            for (id, role) in roles { try writeRole(role, soundID: id) }
         case .unassignCategory(let code, let soundIDs):
             for id in soundIDs {
                 try db.run(

@@ -14,6 +14,8 @@ nonisolated final class BridgeOutput: @unchecked Sendable {
     private static let chunk: UInt64 = 256
     /// How far ahead of the DAW a play that wakes the thread starts.
     private static let wakeLead: UInt64 = 256
+    /// How far behind the DAW it catches up rather than starting again.
+    private static let catchUp = UInt64(SF_BRIDGE_FRAMES / 4)
     private static let idleSeconds = 3.0
 
     let sampleRate: Double
@@ -99,6 +101,17 @@ nonisolated final class BridgeOutput: @unchecked Sendable {
         return sample > rendered ? sample : nil
     }
 
+    /// The engine's sample time at which the DAW plays `beat`, from the DAW's own frame for its beat (exact, where a
+    /// host time is only as steady as the DAW's audio thread); nil when the DAW gives no tempo, or it is too close.
+    func sampleTime(forBeat beat: Double, now: UInt64 = mach_absolute_time()) -> AVAudioFramePosition? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let tempo = clock(now: now), tempo.bpm > 0 else { return nil }
+        let frame = Double(tempo.frame) + (beat - tempo.beat) * 60 / tempo.bpm * sampleRate
+        let sample = Int64(frame.rounded()) - offset
+        return sample > rendered ? sample : nil
+    }
+
     /// One turn of the thread: renders what the DAW will need in the next `lead` frames. False when there is nothing
     /// to do (no clock, or idle).
     @discardableResult
@@ -112,11 +125,13 @@ nonisolated final class BridgeOutput: @unchecked Sendable {
         }
         let playhead = frame(at: now, tempo)
         var end = sf_bridge_end(shared)
-        // fell behind, or the DAW's clock jumped: on from where the DAW is
-        if end < playhead || end > playhead + 2 * Self.lead {
+        // the DAW's clock jumped: on from where the DAW is
+        if end > playhead + 2 * Self.lead || playhead > end + Self.catchUp {
             restart(at: playhead + Self.wakeLead)
             end = sf_bridge_end(shared)
         }
+        // A little behind, what was missed is rendered all the same (and not heard): what plays keeps its place on
+        // the DAW's clock, instead of everything after it coming late.
         while end < playhead + Self.lead {
             let count = AVAudioFrameCount(min(Self.chunk, playhead + Self.lead - end))
             guard let status = try? engine.renderOffline(count, to: buffer), status == .success, buffer.frameLength > 0 else { break }

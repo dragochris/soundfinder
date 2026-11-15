@@ -1,8 +1,10 @@
-// A tiny VST3 host: loads the built plug-in as a DAW would, twice, plays blocks with a tempo, and checks SoundFinder's
-// channel got the tempo and the clock, and both instances play the sound SoundFinder wrote, from the same frame.
+// A tiny VST3 host: loads the built plug-in as a DAW would, twice, plays blocks with a tempo, and checks it has a
+// window, SoundFinder's channel got the tempo and the clock, and both instances play the sound SoundFinder wrote,
+// from the same frame.
 // Usage: host_vst3 <path to the .vst3 bundle's binary>
 #define INIT_CLASS_IID
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -114,6 +116,12 @@ int main(int argc, char **argv) {
     check(first.ready && second.ready, "two instances, set up");
     check(first.component->getBusCount(kAudio, kInput) == 0 && first.component->getBusCount(kAudio, kOutput) == 1 &&
           first.component->getBusCount(kEvent, kInput) == 1, "no audio in, one stereo out, MIDI in");
+    IPlugView *view = first.controller->createView(ViewType::kEditor);
+    ViewRect size;
+    check(view != nullptr && view->isPlatformTypeSupported(kPlatformTypeNSView) == kResultTrue &&
+          view->getSize(&size) == kResultOk && size.getWidth() > 0 && size.getHeight() > 0 && view->canResize() == kResultFalse,
+          "a window, in an NSView, of a fixed size");
+    if (view != nullptr) view->release();
 
     // SoundFinder writes a ramp a little ahead of where the first Bridge starts
     sf_bridge_shared *shared = sf_bridge_attach();

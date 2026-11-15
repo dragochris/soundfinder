@@ -94,6 +94,24 @@ struct ListColumn {
         match.text = { sound, library in library.similarityScores[sound.id].map { "\($0)%" } ?? "" }
         columns.append(match)
 
+        // Club's collection: the music tags of the file (shown at first in Club, whose columns are its own).
+        for (id, title, ideal, text) in [
+            ("artist", String(localized: "Artist"), 150.0, { (sound: Sound) in sound.artist }),
+            ("album", String(localized: "Album"), 150.0, { (sound: Sound) in sound.album }),
+            ("genre", String(localized: "Genre"), 100.0, { (sound: Sound) in sound.genre }),
+        ] {
+            var column = ListColumn(id: id, title: title, kind: .text, width: .flexible(min: 60, ideal: CGFloat(ideal), grows: false))
+            column.hiddenByDefault = true
+            column.text = { sound, _ in text(sound) }
+            columns.append(column)
+        }
+        var year = ListColumn(id: "year", title: String(localized: "Year"), kind: .text, width: .fixed(52))
+        year.alignment = .center
+        year.hiddenByDefault = true
+        year.monospacedDigit()
+        year.text = { sound, _ in sound.year.map(String.init) ?? "" }
+        columns.append(year)
+
         var duration = ListColumn(id: "duration", title: String(localized: "Duration"), kind: .text, width: .fixed(80))
         duration.alignment = .center
         duration.monospacedDigit()

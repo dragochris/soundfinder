@@ -28,6 +28,13 @@ nonisolated enum Prefs {
     static let listLargeIcons = "listLargeIcons"
     /// Sidebar icon size: 1 small, 2 medium, 3 large.
     static let sidebarIconSize = "sidebarIconSize"
+    /// The room the window was last in, the rooms hidden from the bar, and whether the first-launch question
+    /// about them was answered.
+    static let room = "room"
+    static let hiddenRooms = "hiddenRooms"
+    static let roomsChosen = "roomsChosen"
+    /// Club's column browser (genres, artists, albums) is shown.
+    static let showClubBrowser = "showClubBrowser"
 
     /// Keys carried over from the app's old bundle identifier (see `AppPaths.migrateLegacyDefaults`).
     static let migratedKeys = [
@@ -109,6 +116,19 @@ nonisolated enum Prefs {
         let now = Date()
         defaults.set(now.timeIntervalSince1970, forKey: healthSeenAt)
         return now
+    }
+
+    /// The rooms the bar does not show (Import is always there).
+    static var roomsHidden: Set<Room> {
+        get { Set((UserDefaults.standard.stringArray(forKey: hiddenRooms) ?? []).compactMap(Room.init).filter { $0 != .importing }) }
+        set { UserDefaults.standard.set(newValue.filter { $0 != .importing }.map(\.rawValue).sorted(), forKey: hiddenRooms) }
+    }
+
+    /// The room to open in: the last one, unless it is hidden now; Cinema (the app as it was) the first time.
+    static var startRoom: Room {
+        let last = UserDefaults.standard.string(forKey: room).flatMap(Room.init) ?? .cinema
+        let hidden = roomsHidden
+        return hidden.contains(last) ? (Room.allCases.first { !hidden.contains($0) && $0 != .importing } ?? .importing) : last
     }
 
     /// Nil before the first-launch question is answered.

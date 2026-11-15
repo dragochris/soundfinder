@@ -179,13 +179,15 @@ nonisolated enum SoundKind: String, CaseIterable, Identifiable, Codable, Sendabl
 }
 
 nonisolated enum SuggestionField: String, CaseIterable, Codable, Sendable {
-    case kind, tag, category
+    /// `role`: a Music sound is a track or a sample (`MusicRole`).
+    case kind, tag, category, role
 
     var title: String {
         switch self {
         case .kind: return String(localized: "Type")
         case .tag: return String(localized: "Tag")
         case .category: return String(localized: "Category")
+        case .role: return String(localized: "Music")
         }
     }
 }
@@ -224,6 +226,8 @@ nonisolated enum UndoAction: Codable, Equatable, Sendable {
     case addTag(name: String, soundIDs: [Int64])
     /// Put the previous type back on each sound.
     case setKinds([Int64: String])
+    /// Put the previous track or sample decision back on each sound ('' = none).
+    case setRoles([Int64: String])
     case unassignCategory(code: String, soundIDs: [Int64])
     case assignCategory(code: String, soundIDs: [Int64])
     /// Put the previous star state back.

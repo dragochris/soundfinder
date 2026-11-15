@@ -14,6 +14,7 @@
 
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <notify.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -106,6 +107,12 @@ static inline sf_bridge_shared *sf_bridge_attach(void) { return sf_bridge_map(O_
 static inline void sf_bridge_close(sf_bridge_shared *shared) {
     if (shared) munmap(shared, SF_BRIDGE_SIZE);
 }
+
+/// What a plug-in posts when the DAW starts or stops it, so SoundFinder looks at once instead of now and then.
+static inline const char *sf_bridge_notification(void) { return "com.christiandragopersonalteam.SoundFinder.bridge"; }
+
+/// For the plug-in, never on the audio thread.
+static inline void sf_bridge_announce(void) { notify_post(sf_bridge_notification()); }
 
 /// Writes the tempo and the clock for plug-in `instance` (not 0). Safe on the audio thread. False when another
 /// instance is writing.

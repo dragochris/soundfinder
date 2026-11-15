@@ -10,6 +10,13 @@ struct SimilarSource {
     let vector: [Float]
 }
 
+/// The track whose compatible tracks are listed: its key and tempo.
+struct CompatibleSource {
+    let id: Int64
+    let title: String
+    let music: MusicInfo
+}
+
 /// A one-line text question shown as an alert (naming a playlist, tag or preset).
 enum TextPrompt: Identifiable {
     case renameTag(Tag)
@@ -117,8 +124,10 @@ final class LibraryViewModel {
     private(set) var lastCheck: LibraryCheck?
     /// Library Health's "Show": only the sounds added, or changed, since the changes were last seen.
     private(set) var changeFilter: ChangeFilter?
-    /// The Library Health window is open.
-    var isShowingHealth = false
+    /// Library Health is shown, as a page of Import.
+    var isShowingHealth = false {
+        didSet { if isShowingHealth { isShowingBench = false; isShowingReview = false; enterImport() } }
+    }
     /// The websites under Online in the sidebar (Freesound is always first).
     var onlineLibraries: [OnlineLibrary] = OnlineLibraries.load()
     /// The online library shown instead of the sound list.
@@ -127,8 +136,10 @@ final class LibraryViewModel {
     var editingOnlineLibrary: OnlineLibrary?
     var isShowingFreesoundSettings = false
     var isConnectingSharedLibrary = false
-    /// The bench (sounds to look at before keeping them) is shown instead of the list.
-    var isShowingBench = false
+    /// The bench (sounds to look at before keeping them) is shown instead of the list, as a page of Import.
+    var isShowingBench = false {
+        didSet { if isShowingBench { isShowingReview = false; isShowingHealth = false; enterImport() } }
+    }
     var benchEntries: [BenchEntry] = []
     /// Sounds on the bench not decided yet (the sidebar's counter).
     var benchCount = 0
@@ -161,6 +172,8 @@ final class LibraryViewModel {
 
     // Find Similar and background audio analysis
     private(set) var similarSource: SimilarSource?
+    /// Only the tracks that mix with this one, best first.
+    private(set) var compatibleSource: CompatibleSource?
     /// Match percentage (0...100) of each sound against the Find Similar reference.
     private(set) var similarityScores: [Int64: Int] = [:]
     private(set) var isAnalyzing = false
@@ -183,8 +196,10 @@ final class LibraryViewModel {
     var isConfirmingRemoveMissing = false
     /// Proposals waiting for a decision, and whether their window is open.
     private(set) var pendingSuggestionCount = 0
-    /// The Review window is open.
-    var isShowingReview = false
+    /// Review is shown, as a page of Import.
+    var isShowingReview = false {
+        didSet { if isShowingReview { isShowingBench = false; isShowingHealth = false; enterImport() } }
+    }
     /// Only the sounds a group of proposals is about.
     private(set) var suggestionFilter: SuggestionKey?
     /// The last change that can be undone, for the Edit menu.
@@ -201,6 +216,17 @@ final class LibraryViewModel {
 
     /// Only sounds of this type (the type items of the sidebar).
     private(set) var kindFilter: SoundKind?
+    /// The room the window shows (see `Room`), remembered for the next launch.
+    private(set) var room: Room = Prefs.startRoom
+    /// The All switch: every room's sounds instead of this room's.
+    private(set) var showsAllRooms = false
+    /// Import ▸ To Classify: only the sounds with no type yet.
+    private(set) var unclassifiedOnly = false
+    /// Visible sounds in each room (`Room.rawValue`; '' = no type yet).
+    private(set) var roomCounts: [String: Int] = [:]
+    /// The rooms the bar leaves out.
+    private(set) var hiddenRooms: Set<Room> = Prefs.roomsHidden
+    @ObservationIgnored private var isProposingRoles = false
     /// Visible sounds of each type ('' = not classified).
     private(set) var kindCounts: [String: Int] = [:]
     /// Visible sounds directly in each folder, and what the user gave folders (type, name, icon).
@@ -249,7 +275,9 @@ final class LibraryViewModel {
     @ObservationIgnored private var refreshGeneration = 0
     @ObservationIgnored private var catalogRevision = 0
     /// The filter bar asks for counts only while it is visible.
-    @ObservationIgnored var wantsFacetCounts = false { didSet { if wantsFacetCounts && !oldValue { updateFacetCounts() } } }
+    /// The filter bar and Club's browser each count themselves in while they are shown.
+    @ObservationIgnored var facetCountWatchers = 0 { didSet { if facetCountWatchers > 0 && oldValue == 0 { updateFacetCounts() } } }
+    private var wantsFacetCounts: Bool { facetCountWatchers > 0 }
 
     @ObservationIgnored private(set) var repository: SoundRepository?
     @ObservationIgnored private var indexer: LibraryIndexer?
@@ -285,6 +313,8 @@ final class LibraryViewModel {
         catalogueURL = url
         loadSharing()
         loadBench()
+        proposeRoles()
+        if room == .importing && importPage == nil { showRecents = true }   // Import opens on what arrived
         // Library keys are "<root id>|<name>", which only mean something inside one catalogue.
         disabledLibraries = Set(UserDefaults.standard.stringArray(forKey: disabledLibrariesKey) ?? [])
         similarityIndex = nil
@@ -409,6 +439,7 @@ final class LibraryViewModel {
             let undo = try repository.decide(suggestionIDs: ids, accept: accept)
             record("suggestion", "\(accept ? "Accepted" : "Rejected") \(ids.count) proposal(s)", undo: undo)
         }
+        proposeRoles()
         markCatalogChanged()
         refresh()
     }
@@ -417,9 +448,13 @@ final class LibraryViewModel {
         (try? repository?.pendingSuggestions(for: sound.id)) ?? []
     }
 
-    /// "Musical" rather than "music" for a type; tags and categories as they are.
+    /// "Music" rather than "music" for a type, "Track (Club)" for a role; tags and categories as they are.
     static func displayValue(_ field: SuggestionField, _ value: String) -> String {
-        field == .kind ? (SoundKind(rawValue: value)?.title ?? value) : value
+        switch field {
+        case .kind: return SoundKind(rawValue: value)?.title ?? value
+        case .role: return MusicRole(rawValue: value).map { "\($0.title) (\($0 == .track ? Room.club.title : Room.studio.title))" } ?? value
+        case .tag, .category: return value
+        }
     }
 
     // MARK: - Review
@@ -456,7 +491,11 @@ final class LibraryViewModel {
         perform {
             let undo = try repository.decide(suggestionIDs: block.suggestionIDs, accept: accept)
             try repository.saveRule(block.field, scope: block.scope, value: block.value, accepted: accept)
-            record("review", "\(accept ? "Accepted" : "Rejected") \(Self.describe(block)) for \(block.count) sounds", undo: undo)
+            if !accept, block.field == .role, let role = MusicRole(rawValue: block.value) {
+                record("review", "\(role.other.title) instead of \(Self.describe(block)) for \(block.count) sounds", undo: undo)
+            } else {
+                record("review", "\(accept ? "Accepted" : "Rejected") \(Self.describe(block)) for \(block.count) sounds", undo: undo)
+            }
         }
         reviewChanged()
     }
@@ -512,6 +551,7 @@ final class LibraryViewModel {
     }
 
     private func reviewChanged() {
+        proposeRoles()
         pendingSuggestionCount = (try? repository?.pendingSuggestionCount()) ?? pendingSuggestionCount
         markCatalogChanged()
         refresh()
@@ -742,6 +782,7 @@ final class LibraryViewModel {
     /// `since`, or all of them), and files them in Suggestions.
     func suggest(rootID: Int64, since: Date?, skippingKindIn skipped: [String] = []) async {
         guard let repository else { return }
+        proposeRoles()
         do {
             let kinds = try repository.isEnabled(.suggestKind, rootID: rootID)
             let tags = try repository.isEnabled(.suggestTags, rootID: rootID)
@@ -818,7 +859,7 @@ final class LibraryViewModel {
         !selectedTagIDs.isEmpty || !selectedCategoryIDs.isEmpty || starredOnly
             || !disabledLibraries.isDisjoint(with: libraries.map(\.key)) || selectedPlaylistID != nil || showHidden
             || showMissing || folderFilter != nil || showRecents || changeFilter != nil || suggestionFilter != nil || similarSource != nil
-            || kindFilter != nil || !facetSelection.isEmpty
+            || kindFilter != nil || !facetSelection.isEmpty || unclassifiedOnly || compatibleSource != nil
     }
 
     // MARK: - Loading
@@ -848,6 +889,7 @@ final class LibraryViewModel {
             showMissing: showMissing, folder: folderFilter, showRecents: showRecents,
             addedSince: changeFilter?.added, changedSince: changeFilter?.changed, healthSince: Prefs.healthSeenSince,
             suggestionFilter: suggestionFilter, playlistID: selectedPlaylistID, kind: kindFilter,
+            room: room == .importing || showsAllRooms ? nil : room, unclassifiedOnly: unclassifiedOnly,
             thesaurus: Prefs.thesaurusEnabled ? thesaurus : nil,
             wantsSpellingSuggestion: hasText && !Prefs.naturalLanguageEnabled)
         refreshTask?.cancel()
@@ -880,6 +922,7 @@ final class LibraryViewModel {
                 tagsBySound = catalog.tagsBySound
                 categoriesBySound = catalog.categoriesBySound
                 if kindCounts != catalog.kindCounts { kindCounts = catalog.kindCounts }
+                if roomCounts != catalog.roomCounts { roomCounts = catalog.roomCounts }
                 if folderCounts != catalog.folderCounts { folderCounts = catalog.folderCounts }
                 if folderEntries != catalog.folderEntries { folderEntries = catalog.folderEntries }
                 // An edit made while this ran still needs a reload.
@@ -925,6 +968,12 @@ final class LibraryViewModel {
             } else if !similarityScores.isEmpty {
                 similarityScores = [:]
             }
+            if let source = compatibleSource {
+                let fits = Dictionary(found.compactMap { sound in
+                    sound.id == source.id ? nil : Compatibility.fit(source.music, sound.music).map { (sound.id, $0) }
+                }, uniquingKeysWith: { first, _ in first })
+                found = found.filter { fits[$0.id] != nil }.sorted { fits[$0.id]! < fits[$1.id]! }
+            }
             suggestion = output.suggestion
             setResults(found)
 
@@ -954,6 +1003,21 @@ final class LibraryViewModel {
 
     func clearFacets() {
         facetSelection = FacetSelection()
+        applyFacets()
+    }
+
+    /// Club's browser: one value per column (nil: all), and a new choice in a column clears the narrower ones, as a
+    /// column browser does.
+    func browse(_ facet: Facet, _ key: String?) {
+        facetSelection.picked[facet] = key.map { [$0] }
+        for narrower in Facet.browser.drop(while: { $0 != facet }).dropFirst() { facetSelection.picked[narrower] = nil }
+        applyFacets()
+    }
+
+    /// Leaving Club drops what its browser picked.
+    private func clearBrowser() {
+        guard Facet.browser.contains(where: { !(facetSelection.picked[$0] ?? []).isEmpty }) else { return }
+        for facet in Facet.browser { facetSelection.picked[facet] = nil }
         applyFacets()
     }
 
@@ -1180,6 +1244,7 @@ final class LibraryViewModel {
         starredOnly = false
         selectedPlaylistID = nil
         kindFilter = nil
+        unclassifiedOnly = false
         facetSelection = FacetSelection()
         showHidden = false
         showMissing = false
@@ -1188,6 +1253,7 @@ final class LibraryViewModel {
         changeFilter = nil
         suggestionFilter = nil
         similarSource = nil
+        compatibleSource = nil
         disabledLibraries = []
         UserDefaults.standard.removeObject(forKey: disabledLibrariesKey)
         refresh()
@@ -1264,6 +1330,26 @@ final class LibraryViewModel {
 
     func clearSimilar() {
         similarSource = nil
+        refresh()
+    }
+
+    // MARK: - Compatible tracks
+
+    /// Lists the tracks that mix with `sound`: in key on the Camelot wheel and in tempo (see `Compatibility`), best
+    /// first, among what the room and the filters show.
+    func showCompatible(with sound: Sound) {
+        guard let music = sound.music, music.camelot != nil || music.bpm != nil else {
+            errorMessage = String(localized: "“\(sound.displayName)” has no tempo or key yet: analyze it, or set them by hand.")
+            return
+        }
+        similarSource = nil
+        compatibleSource = CompatibleSource(id: sound.id, title: sound.displayName, music: music)
+        query = ""
+        refresh()
+    }
+
+    func clearCompatible() {
+        compatibleSource = nil
         refresh()
     }
 
@@ -1483,6 +1569,7 @@ final class LibraryViewModel {
 
     /// What the window is showing, as Finder titles a window after its folder.
     var contextTitle: String {
+        if unclassifiedOnly { return String(localized: "To Classify") }
         if showMissing { return String(localized: "Missing Files") }
         if showHidden { return String(localized: "Hidden Clips") }
         if let id = selectedPlaylistID, let playlist = playlists.first(where: { $0.id == id }) { return playlist.name }
@@ -1491,7 +1578,161 @@ final class LibraryViewModel {
         if showRecents { return String(localized: "Recently Added") }
         if let changeFilter { return changeFilter.added != nil ? String(localized: "New Since Last Seen") : String(localized: "Changed Since Last Seen") }
         if starredOnly { return String(localized: "Starred") }
-        return String(localized: "All Sounds")
+        return room == .importing || showsAllRooms ? String(localized: "All Sounds") : room.title
+    }
+
+    // MARK: - Rooms
+
+    var visibleRooms: [Room] { Room.allCases.filter { !hiddenRooms.contains($0) } }
+
+    /// Which columns the list shows: Club's own, Music's (also Studio's), or the others'.
+    var columnLayout: ColumnLayout.Name {
+        if !showsAllRooms && room == .club { return .club }
+        if kindFilter == .music || (!showsAllRooms && room == .studio) { return .music }
+        return .general
+    }
+
+    /// Goes to a room: its sounds, the type items that belong to it; Import opens on its new sounds.
+    func enter(_ newRoom: Room) {
+        guard newRoom != room else { return }
+        if room == .importing { leaveImportPages() }
+        if room == .club { clearBrowser() }
+        room = newRoom
+        showsAllRooms = false
+        if newRoom != .cinema || kindFilter == .music { kindFilter = nil }
+        onlineLibrary = nil
+        UserDefaults.standard.set(newRoom.rawValue, forKey: Prefs.room)
+        if newRoom == .importing { openImportPage(.arrived) } else { refresh() }
+    }
+
+    /// Review, the Bench and Library Health live in Import: showing one goes there.
+    private func enterImport() {
+        guard room != .importing else { return }
+        room = .importing
+        showsAllRooms = false
+        kindFilter = nil
+        onlineLibrary = nil
+        UserDefaults.standard.set(Room.importing.rawValue, forKey: Prefs.room)
+        refresh()
+    }
+
+    /// Back to the sound list from a page of Import (the Bench, Review, Library Health).
+    func showSoundList() {
+        isShowingBench = false
+        isShowingReview = false
+        isShowingHealth = false
+    }
+
+    private func leaveImportPages() {
+        isShowingBench = false
+        isShowingReview = false
+        isShowingHealth = false
+        showRecents = false
+        unclassifiedOnly = false
+        if showMissing { showMissing = false }
+    }
+
+    /// Which page of Import is showing (nil: the sound list with filters of its own).
+    var importPage: ImportPage? {
+        guard room == .importing else { return nil }
+        if isShowingBench { return .bench }
+        if isShowingReview { return .review }
+        if isShowingHealth { return .health }
+        if showMissing { return .missing }
+        if unclassifiedOnly { return .toClassify }
+        if showRecents { return .arrived }
+        return nil
+    }
+
+    func openImportPage(_ page: ImportPage) {
+        if room != .importing { enter(.importing) }
+        onlineLibrary = nil
+        changeFilter = nil
+        suggestionFilter = nil
+        similarSource = nil
+        isShowingBench = page == .bench
+        isShowingReview = page == .review
+        isShowingHealth = page == .health
+        showRecents = page == .arrived
+        unclassifiedOnly = page == .toClassify
+        showMissing = page == .missing
+        if showMissing { showHidden = false }
+        if page == .review { prepareReview() }
+        refresh()
+    }
+
+    /// The All switch of a room.
+    func setShowsAllRooms(_ on: Bool) {
+        showsAllRooms = on
+        refresh()
+    }
+
+    /// Shows or hides a room in the bar (Import always stays). Hiding the room in use goes to the first one shown.
+    func setRoom(_ hiddenRoom: Room, hidden: Bool) {
+        guard hiddenRoom != .importing else { return }
+        if hidden { hiddenRooms.insert(hiddenRoom) } else { hiddenRooms.remove(hiddenRoom) }
+        Prefs.roomsHidden = hiddenRooms
+        if hidden && room == hiddenRoom { enter(visibleRooms.first { $0 != .importing } ?? .importing) }
+    }
+
+    /// The first-launch answer: the rooms of the user's work stay in the bar, and the first of them opens.
+    func chooseRooms(_ chosen: Set<Room>) {
+        hiddenRooms = Set(Room.soundRooms).subtracting(chosen)
+        Prefs.roomsHidden = hiddenRooms
+        UserDefaults.standard.set(true, forKey: Prefs.roomsChosen)
+        if let first = Room.soundRooms.first(where: chosen.contains) { enter(first) }
+    }
+
+    /// Works out track or sample for the Music sounds with neither a decision nor a proposal: a decision taken in
+    /// Review for their folder or name prefix first, else their metadata. A few at once (a type changed) right away;
+    /// many (a new library, the first launch with rooms: 31 000 take a second) off the main thread.
+    func proposeRoles() {
+        guard let repository, !isProposingRoles,
+              let items = try? repository.pendingRoleItems(), !items.isEmpty,
+              let rules = try? repository.reviewRules().filter({ $0.field == .role }) else { return }
+        guard items.count > 500 else {
+            storeRoleGuesses(Self.roleGuesses(items, rules: rules))
+            return
+        }
+        isProposingRoles = true
+        Task {
+            let guesses = await Task.detached(priority: .utility) { Self.roleGuesses(items, rules: rules) }.value
+            storeRoleGuesses(guesses)
+            isProposingRoles = false
+            refresh()
+            proposeRoles()   // the ones a scan reset meanwhile
+        }
+    }
+
+    private func storeRoleGuesses(_ guesses: [(soundID: Int64, guess: MusicRole.Guess)]) {
+        guard let repository else { return }
+        perform { try repository.storeRoleGuesses(guesses) }
+        markCatalogChanged()
+        pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+    }
+
+    nonisolated private static func roleGuesses(
+        _ items: [SoundRepository.RoleItem], rules: [ReviewRule]
+    ) -> [(soundID: Int64, guess: MusicRole.Guess)] {
+        items.map { item in
+            if let rule = rules.first(where: { $0.covers(rootID: item.rootID, folders: item.clues.folders, fileName: item.clues.fileName) }),
+               let role = MusicRole(rawValue: rule.value) {
+                return (item.soundID, MusicRole.Guess(role: rule.accepted ? role : role.other, confidence: 0.95, source: "earlier decision"))
+            }
+            return (item.soundID, MusicRole.guess(item.clues))
+        }
+    }
+
+    /// Track or sample, decided by hand (nil: back to the proposal). Logged and undoable.
+    func setMusicRole(_ role: MusicRole?, for sounds: [Sound]) {
+        guard let repository, !sounds.isEmpty else { return }
+        perform {
+            let undo = try repository.setRole(role, soundIDs: sounds.map(\.id))
+            record("kind", "\(role?.title ?? "Proposed role") for \(Self.describe(sounds))", undo: undo)
+        }
+        pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+        markCatalogChanged()
+        refresh()
     }
 
     // MARK: - Missing files
@@ -1591,6 +1832,7 @@ final class LibraryViewModel {
             let undo = try repository.setKind(kind, soundIDs: sounds.map(\.id))
             record("kind", "Type \(kind?.title ?? "none") for \(Self.describe(sounds))", undo: undo)
         }
+        proposeRoles()
         markCatalogChanged()
         refresh()
     }
@@ -1830,6 +2072,7 @@ final class LibraryViewModel {
                 finishActivity(activity, summary: String(localized: "Could not scan \(name)"))
                 errorMessage = error.localizedDescription
             }
+            proposeRoles()   // files read again (their tags may have changed) are placed again
             markCatalogChanged()
             refresh()
         }

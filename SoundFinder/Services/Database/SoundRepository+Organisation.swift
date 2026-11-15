@@ -183,7 +183,7 @@ nonisolated extension SoundRepository {
                 return ("\(column) BETWEEN ? AND ?", [.double(min(first, second) * scale), .double(max(first, second) * scale)])
             case .equals:
                 // whole numbers compare exactly; measurements to the precision they are shown with
-                if [.rating, .bitDepth, .sampleRate].contains(field) { return ("\(column) = ?", [.double(first * scale)]) }
+                if [.rating, .bitDepth, .sampleRate, .year].contains(field) { return ("\(column) = ?", [.double(first * scale)]) }
                 return ("ABS(\(column) - ?) < ?", [.double(first * scale), .double(0.05 * scale)])
             default: return nil
             }
@@ -245,6 +245,7 @@ nonisolated extension SoundRepository {
         case .rating: return "s.rating"
         case .fileSize: return "s.file_size"
         case .uses: return "COALESCE((SELECT count FROM sound_uses WHERE sound_id = s.id), 0)"
+        case .year: return "s.year"
         case .bpm: return "COALESCE((SELECT bpm FROM music_overrides WHERE sound_id = s.id), (SELECT bpm FROM music_analysis WHERE sound_id = s.id))"
         default: return nil
         }
@@ -267,6 +268,9 @@ nonisolated extension SoundRepository {
         case .licence: return "s.licence"
         case .microphone: return "s.microphone"
         case .location: return "s.location"
+        case .artist: return "s.artist"
+        case .album: return "s.album"
+        case .genre: return "s.genre"
         default: return nil
         }
     }

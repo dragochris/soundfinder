@@ -14,6 +14,8 @@ nonisolated struct CatalogSnapshot: Sendable {
     var categoriesBySound: [Int64: [SoundCategory]]
     /// Visible sounds of each type ('' = not classified).
     var kindCounts: [String: Int]
+    /// Visible sounds in each room (`Room.rawValue`; '' = no type yet).
+    var roomCounts: [String: Int]
     /// Visible sounds directly in each folder, for the folder tree.
     var folderCounts: [FolderCount]
     /// Types, names and icons the user gave folders.
@@ -45,6 +47,8 @@ nonisolated struct RefreshInput: Sendable {
     var suggestionFilter: SuggestionKey?
     var playlistID: Int64?
     var kind: SoundKind?
+    var room: Room?
+    var unclassifiedOnly = false
     /// nil when the thesaurus is switched off.
     var thesaurus: Thesaurus?
     /// A "Did you mean" suggestion is wanted when nothing matches.
@@ -94,7 +98,8 @@ nonisolated enum RefreshWork {
             catalog = CatalogSnapshot(
                 libraries: libraries, tags: tags, categories: categories,
                 tagsBySound: try repository.tagsBySound(), categoriesBySound: try repository.categoriesBySound(),
-                kindCounts: try repository.kindCounts(), folderCounts: try repository.folderCounts(),
+                kindCounts: try repository.kindCounts(), roomCounts: try repository.roomCounts(),
+                folderCounts: try repository.folderCounts(),
                 folderEntries: try repository.folderEntries())
         }
 
@@ -103,8 +108,8 @@ nonisolated enum RefreshWork {
         let hidden = try repository.hiddenCount()
         let missing = try repository.missingCount()
         let recentSince = Date(timeIntervalSinceNow: -7 * 86_400)
-        let starred = try repository.starredCount()
-        let recent = try repository.addedCount(since: recentSince)
+        let starred = try repository.starredCount(in: input.room)
+        let recent = try repository.addedCount(since: recentSince, in: input.room)
         let newSinceSeen = try input.healthSince.map { try repository.addedCount(since: $0) } ?? 0
         let changedSinceSeen = try input.healthSince.map { try repository.changedCount(since: $0) } ?? 0
         let pending = try repository.pendingSuggestionCount()
@@ -126,7 +131,7 @@ nonisolated enum RefreshWork {
             hiddenOnly: showHidden, missingOnly: showMissing,
             folder: input.folder, addedAfter: input.showRecents ? recentSince : input.addedSince,
             changedAfter: input.changedSince, pendingSuggestion: input.suggestionFilter,
-            playlistID: playlistID, kind: input.kind,
+            playlistID: playlistID, kind: input.kind, room: input.room, unclassifiedOnly: input.unclassifiedOnly,
             rules: playlistID.flatMap { id in playlists.first { $0.id == id && $0.smart }?.rules })
         let found = try repository.search(parsed, filters: filters, thesaurus: input.thesaurus, limit: input.limit)
         let total = try repository.totalCount()

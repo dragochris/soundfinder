@@ -70,6 +70,7 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
     case name, folder, duration, loudness, truePeak, loudnessRange, brightness
     case format, sampleRate, bitDepth, channels, kind, tag, label, rating, starred
     case source, licence, microphone, location, licenceExpired, missing, addedWithin, fileSize, bpm, musicalKey, uses
+    case artist, album, genre, year
 
     var id: String { rawValue }
 
@@ -77,9 +78,9 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
 
     var valueType: ValueType {
         switch self {
-        case .name, .folder, .tag, .source, .licence, .microphone, .location: return .text
+        case .name, .folder, .tag, .source, .licence, .microphone, .location, .artist, .album, .genre: return .text
         case .duration, .loudness, .truePeak, .loudnessRange, .brightness, .sampleRate, .bitDepth,
-             .rating, .addedWithin, .fileSize, .bpm, .uses: return .number
+             .rating, .addedWithin, .fileSize, .bpm, .uses, .year: return .number
         case .format, .channels, .kind, .label, .musicalKey: return .choice
         case .starred, .missing, .licenceExpired: return .flag
         }
@@ -114,6 +115,10 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
         case .bpm: return String(localized: "BPM")
         case .musicalKey: return String(localized: "Key")
         case .uses: return String(localized: "Uses")
+        case .artist: return String(localized: "Artist")
+        case .album: return String(localized: "Album")
+        case .genre: return String(localized: "Genre")
+        case .year: return String(localized: "Year")
         }
     }
 
@@ -229,8 +234,15 @@ nonisolated struct CollectionRules: Codable, Hashable, Sendable {
 /// A narrowing picked in the filter bar, applied to the loaded results.
 nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
     case format, sampleRate, bitDepth, channels, kind, label, rating
+    /// Club's column browser.
+    case genre, artist, album
 
     var id: String { rawValue }
+
+    /// The facets of the filter bar.
+    static let filterBar: [Facet] = [.format, .sampleRate, .bitDepth, .channels, .kind, .label, .rating]
+    /// The columns of Club's browser, from the widest choice to the narrowest.
+    static let browser: [Facet] = [.genre, .artist, .album]
 
     var title: String {
         switch self {
@@ -241,6 +253,9 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
         case .kind: return String(localized: "Type")
         case .label: return String(localized: "Label")
         case .rating: return String(localized: "Rating")
+        case .genre: return String(localized: "Genre")
+        case .artist: return String(localized: "Artist")
+        case .album: return String(localized: "Album")
         }
     }
 
@@ -254,6 +269,9 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
         case .kind: return sound.kind?.rawValue ?? ""
         case .label: return sound.label.map { String($0.rawValue) } ?? ""
         case .rating: return String(sound.rating)
+        case .genre: return sound.genre
+        case .artist: return sound.artist
+        case .album: return sound.album
         }
     }
 
@@ -273,6 +291,7 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
         case .kind: return SoundKind(stored: key)?.title ?? key
         case .label: return Int(key).flatMap(ColorLabel.init(rawValue:))?.title ?? key
         case .rating: return key == "0" ? String(localized: "Not rated") : String(repeating: "★", count: Int(key) ?? 0)
+        case .genre, .artist, .album: return key
         }
     }
 
@@ -280,6 +299,7 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
     func sortKey(_ key: String) -> Double {
         switch self {
         case .format, .kind: return 0
+        case .genre, .artist, .album: return key.isEmpty ? 1 : 0   // "Unknown" last
         default: return Double(key) ?? -1
         }
     }
@@ -314,7 +334,7 @@ nonisolated struct FacetSelection: Hashable, Sendable {
             }
             result[facet] = counts.map { (key: $0.key, count: $0.value) }.sorted {
                 let a = facet.sortKey($0.key), b = facet.sortKey($1.key)
-                return a == b ? $0.key < $1.key : a < b
+                return a == b ? $0.key.localizedStandardCompare($1.key) == .orderedAscending : a < b
             }
         }
         return result

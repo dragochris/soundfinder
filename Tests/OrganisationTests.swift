@@ -367,6 +367,24 @@ private func testRecordingInfo(_ ctx: Context) async throws {
     equal(sound.info.licence, "CC-BY", "the licence stays")
 }
 
+/// A file of NaN samples gives no NaN features, and a NaN vector already stored (from before) is left out of Find
+/// Similar instead of stopping the app (a crash of 13/11/2026: Int(NaN) in the score).
+private func testSimilarityWithBrokenVectors(_ ctx: Context) async throws {
+    let broken = AudioFeatures.vector(mono: [Float](repeating: .nan, count: 48_000), sampleRate: 48_000, duration: 1)
+    check(broken.allSatisfy(\.isFinite), "NaN samples give finite features")
+    let tone = (0..<48_000).map { Float(sin(Double($0) * 2 * .pi * 440 / 48_000)) / 2 }
+    let good = AudioFeatures.vector(mono: tone, sampleRate: 48_000, duration: 1)
+    var louder = good
+    louder[1] += 6
+    var stored = good
+    stored[1] = .nan
+    let index = SimilarityIndex(entries: [(1, good), (2, louder), (3, stored)])
+    let ranked = index.rank(good)
+    equal(ranked.map(\.id).sorted(), [1, 2], "the NaN vector is left out")
+    equal(ranked.first?.id, 1, "the reference itself first")
+    equal(index.rank(stored).count, 0, "a NaN reference finds nothing instead of crashing")
+}
+
 let organisationTests: [TestCase] = [
     ("migration from v11", testMigrationFromV11),
     ("analysis and preview cache", testAnalysis),
@@ -375,4 +393,5 @@ let organisationTests: [TestCase] = [
     ("smart collection rules", testRules),
     ("facets", testFacets),
     ("recording info", testRecordingInfo),
+    ("find similar with broken vectors", testSimilarityWithBrokenVectors),
 ]

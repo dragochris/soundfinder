@@ -23,7 +23,7 @@ struct SoundTableView: View {
             revision: library.listRevision, patchRevision: library.patchRevision,
             currentIDs: currentIDs, showsMatch: !library.similarityScores.isEmpty,
             appearance: ListAppearance(textSize: textSize, largeIcons: largeIcons),
-            layout: library.kindFilter == .music ? .music : .general)
+            layout: library.columnLayout)
     }
 }
 
@@ -110,6 +110,11 @@ struct SoundActionMenuItems: View {
         if sounds.count == 1, let sound = sounds.first {
             Button("Find Similar") { Task { await library.findSimilar(to: sound) } }
                 .disabled(!analysisEnabled)
+            if sound.kind == .music {
+                Button("Compatible Tracks") { library.showCompatible(with: sound) }
+                    .disabled(sound.music?.camelot == nil && sound.music?.bpm == nil)
+                    .help(Text("Tracks in a key next to it on the Camelot wheel and at almost the same tempo (up to 6 per cent apart)"))
+            }
         }
         Menu("Add to List") {
             ForEach(library.playlists) { playlist in
@@ -150,6 +155,16 @@ struct SoundActionMenuItems: View {
             Divider()
             Button("Follow the Folder") { library.setKind(nil, for: sounds) }
                 .help(Text("Takes the type of the folder the sound is in, or none"))
+        }
+        if sounds.allSatisfy({ $0.kind == .music }) {
+            Menu("Track or Sample") {
+                ForEach(MusicRole.allCases) { role in
+                    Button(role == .track ? "Track (Club)" : "Sample (Studio)") { library.setMusicRole(role, for: sounds) }
+                }
+                Divider()
+                Button("As Proposed") { library.setMusicRole(nil, for: sounds) }
+                    .help(Text("Takes the decision back: SoundFinder's proposal places the sound again"))
+            }
         }
         let available = library.availableURLs(sounds)
         if !library.dawApps.isEmpty, !available.isEmpty {

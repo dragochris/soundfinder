@@ -84,7 +84,10 @@ func check(_ condition: Bool, _ message: String) {
         app.setActivationPolicy(.accessory)
         // The check has its own preferences: answer the first-launch question so its sheet does not cover the window.
         if Prefs.chosenLevel == nil { Prefs.apply(.basic) }
+        UserDefaults.standard.set(true, forKey: Prefs.roomsChosen)   // no first-launch question over the window
+        UserDefaults.standard.removeObject(forKey: Prefs.room)        // start in the default room, not the last run's
         let library = LibraryViewModel.shared
+        let startRoom = library.room
         let player = AudioPlayer.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: ContentView().environment(\.library, library).environment(\.player, player))
@@ -94,8 +97,8 @@ func check(_ condition: Bool, _ message: String) {
         spin(120, until: { library.totalCount > 0 && !library.isRefreshing && !library.sounds.isEmpty }, window: window)
         spin(2, window: window)
         let total = library.sounds.count
-        guard total > 0, let table = findTable(window.contentView!), let first = library.sounds.first else {
-            print("FAIL no sounds or no table"); exit(1)
+        guard total > 0, var table = findTable(window.contentView!), let first = library.sounds.first else {
+            print("FAIL no sounds or no table (room \(library.room.rawValue), \(library.totalCount) in all, \(library.sounds.count) listed, page \(String(describing: library.importPage)))"); exit(1)
         }
         print("catalogue: \(total) sounds")
         check(table.numberOfRows == total, "the table has one row per sound (\(table.numberOfRows))")
@@ -260,7 +263,7 @@ func check(_ condition: Bool, _ message: String) {
         check(!blocks.isEmpty, "Review has blocks to go through")
         library.isShowingReview = true
         spin(2, window: window)
-        check(window.attachedSheet != nil, "the Review window opens")
+        check(library.room == .importing && library.importPage == .review, "Review opens as a page of Import")
         library.isShowingReview = false
         spin(1, window: window)
 
@@ -273,16 +276,22 @@ func check(_ condition: Bool, _ message: String) {
         print("   \(library.healthIssueCount) to look at: \(library.missingCount) missing, \(library.newSinceSeen) new, \(library.changedSinceSeen) changed")
         library.isShowingHealth = true
         spin(2, window: window)
-        check(window.attachedSheet != nil, "Library Health opens")
+        check(library.room == .importing && library.importPage == .health, "Library Health opens as a page of Import")
         library.show(ChangeFilter(added: Date(timeIntervalSince1970: 0)))
         spin(30, until: { !library.isRefreshing && library.sounds.count == library.totalCount }, window: window)
-        check(window.attachedSheet == nil && library.sounds.count == library.totalCount, "Show lists the new sounds and closes it (everything is new since 1970)")
+        check(!library.isShowingHealth && library.sounds.count == library.totalCount, "Show lists the new sounds, every room's (everything is new since 1970)")
         library.show(ChangeFilter(changed: Date()))
         spin(30, until: { !library.isRefreshing && library.sounds.isEmpty }, window: window)
         check(library.sounds.isEmpty, "nothing changed since now")
         library.clearChangeFilter()
+        spin(30, until: { !library.isRefreshing && library.sounds.count == library.totalCount }, window: window)
+        check(library.sounds.count == library.totalCount, "Done goes back to everything")
+        library.enter(startRoom)
         spin(30, until: { !library.isRefreshing && library.sounds.count == total }, window: window)
-        check(library.sounds.count == total, "Done goes back to everything")
+        check(library.sounds.count == total, "back in \(startRoom.title) (\(library.sounds.count) sounds)")
+        // the Import pages took the list's place: it is a new table now
+        spin(1, window: window)
+        if let shown = findTable(window.contentView!) { table = shown }
 
         print("-- Mini player")
         table.selectRowIndexes([3], byExtendingSelection: false)

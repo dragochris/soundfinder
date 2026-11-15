@@ -16,10 +16,11 @@ nonisolated struct SimilarityIndex: Sendable {
 
     var isEmpty: Bool { ids.isEmpty }
 
-    /// Vectors of the wrong length (for example from a file that failed analysis) are ignored.
+    /// Vectors of the wrong length (for example from a file that failed analysis) or with values that are not numbers
+    /// (a file of NaN samples, analysed before that was caught) are ignored.
     init(entries: [(id: Int64, vector: [Float])]) {
         let dimension = AudioFeatures.dimension
-        let valid = entries.filter { $0.vector.count == dimension }
+        let valid = entries.filter { $0.vector.count == dimension && $0.vector.allSatisfy(\.isFinite) }
         let count = Float(max(valid.count, 1))
 
         var mean = [Float](repeating: 0, count: dimension)
@@ -45,7 +46,7 @@ nonisolated struct SimilarityIndex: Sendable {
 
     /// All indexed sounds ordered from most to least similar to `reference`.
     func rank(_ reference: [Float]) -> [Match] {
-        guard reference.count == mean.count, !ids.isEmpty else { return [] }
+        guard reference.count == mean.count, reference.allSatisfy(\.isFinite), !ids.isEmpty else { return [] }
         let target = Self.normalize(reference, mean: mean, deviation: deviation)
 
         let distances = normalized.map { vector -> Float in

@@ -7,7 +7,7 @@ struct FilterBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(Facet.allCases) { facet in
+            ForEach(Facet.filterBar) { facet in
                 FacetMenu(facet: facet)
             }
             Spacer(minLength: 8)
@@ -19,8 +19,8 @@ struct FilterBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .onAppear { library.wantsFacetCounts = true }
-        .onDisappear { library.wantsFacetCounts = false }
+        .onAppear { library.facetCountWatchers += 1 }
+        .onDisappear { library.facetCountWatchers -= 1 }
     }
 }
 

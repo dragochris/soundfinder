@@ -134,8 +134,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
             INSERT INTO sounds(root_id, path, file_name, format, duration, sample_rate,
                                channels, bit_depth, file_size, file_mtime, added_at, library, folders,
                                title, description, designer, keywords, meta_version,
-                               volume_id, file_id, fingerprint, missing)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                               volume_id, file_id, fingerprint, artist, album, genre, loop_hint, year, missing)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT(path) DO UPDATE SET
                 file_name = excluded.file_name, format = excluded.format,
                 duration = excluded.duration, sample_rate = excluded.sample_rate,
@@ -150,7 +150,10 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 keywords = CASE WHEN sounds.metadata_edited = 1 THEN sounds.keywords ELSE excluded.keywords END,
                 meta_version = excluded.meta_version,
                 volume_id = excluded.volume_id, file_id = excluded.file_id,
-                fingerprint = excluded.fingerprint, missing = 0
+                fingerprint = excluded.fingerprint, artist = excluded.artist, album = excluded.album,
+                genre = excluded.genre, loop_hint = excluded.loop_hint, year = excluded.year,
+                music_role_guess = '',   -- the file changed: the proposal is worked out again
+                missing = 0
             """,
             [.int(rootID), .text(file.path), .text(file.fileName), .text(file.format),
              file.duration.map(SQLValue.double) ?? .null,
@@ -162,7 +165,9 @@ nonisolated final class SoundRepository: @unchecked Sendable {
              .text(file.metadata.title), .text(file.metadata.description),
              .text(file.metadata.designer), .text(file.metadata.keywords),
              .int(Int64(file.onlineOnly ? 0 : MetadataReader.version)),   // read again once it is on the Mac
-             .text(file.identity.volumeID), .int(file.identity.fileID), .text(file.identity.fingerprint)])
+             .text(file.identity.volumeID), .int(file.identity.fileID), .text(file.identity.fingerprint),
+             .text(file.metadata.artist), .text(file.metadata.album), .text(file.metadata.genre),
+             .int(Int64(file.metadata.loopHint.rawValue)), file.metadata.year.map { SQLValue.int(Int64($0)) } ?? .null])
     }
 
     /// Pairs files found at new paths with stored sounds that are gone and have the same content.
@@ -271,7 +276,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 description = CASE WHEN metadata_edited = 1 THEN description ELSE ? END,
                 designer = CASE WHEN metadata_edited = 1 THEN designer ELSE ? END,
                 keywords = CASE WHEN metadata_edited = 1 THEN keywords ELSE ? END,
-                meta_version = ?, volume_id = ?, file_id = ?, fingerprint = ?, missing = 0
+                meta_version = ?, volume_id = ?, file_id = ?, fingerprint = ?,
+                artist = ?, album = ?, genre = ?, loop_hint = ?, year = ?, music_role_guess = '', missing = 0
             WHERE id = ?
             """,
             [.int(rootID), .text(file.path), .text(file.fileName), .text(file.format),
@@ -285,6 +291,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
              .text(file.metadata.designer), .text(file.metadata.keywords),
              .int(Int64(file.onlineOnly ? 0 : MetadataReader.version)),   // read again once it is on the Mac
              .text(file.identity.volumeID), .int(file.identity.fileID), .text(file.identity.fingerprint),
+             .text(file.metadata.artist), .text(file.metadata.album), .text(file.metadata.genre),
+             .int(Int64(file.metadata.loopHint.rawValue)), file.metadata.year.map { SQLValue.int(Int64($0)) } ?? .null,
              .int(soundID)])
     }
 
@@ -397,8 +405,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
         var orderParams: [SQLValue] = []
         if let match {
             from = "sounds_fts JOIN sounds s ON s.id = sounds_fts.rowid"
-            // name and title count most; the recording fields least
-            order = "bm25(sounds_fts, 10.0, 3.0, 1.0, 10.0, 4.0, 2.0, 5.0, 1.5, 1.0, 1.5, 1.5, 1.0)"
+            // name and title count most, then the artist; the recording fields least
+            order = "bm25(sounds_fts, 10.0, 3.0, 1.0, 10.0, 4.0, 2.0, 5.0, 1.5, 1.0, 1.5, 1.5, 1.0, 6.0, 4.0, 2.0)"
             conditions.append("sounds_fts MATCH ?")
             params.append(.text(match))
         } else {
@@ -432,6 +440,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
             conditions.append("s.kind = ?")
             params.append(.text(kind.rawValue))
         }
+        if let room = filters.room?.condition { conditions.append(room) }
+        if filters.unclassifiedOnly { conditions.append("s.kind = ''") }
         if let ids = filters.soundIDs {
             conditions.append("s.id IN (\(ids.isEmpty ? "NULL" : ids.map(String.init).joined(separator: ",")))")
         }
@@ -513,7 +523,7 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                    a.true_peak, a.rms, a.centroid, a.layout, s.fingerprint, s.kind_inherited, s.kind_review,
                    m.sound_id IS NOT NULL AND m.failed = 0, m.bpm, m.bpm_confidence, m.bpm_from_name, m.musical_key,
                    m.key_confidence, m.key_from_name, m.cutoff, m.clipping, m.dc_offset, m.lead_silence, m.tail_silence,
-                   o.bpm, o.musical_key, u.count, u.last_used
+                   o.bpm, o.musical_key, u.count, u.last_used, s.artist, s.album, s.genre, s.year
             FROM \(from) LEFT JOIN sound_analysis a ON a.sound_id = s.id
             LEFT JOIN music_analysis m ON m.sound_id = s.id
             LEFT JOIN music_overrides o ON o.sound_id = s.id
@@ -555,12 +565,16 @@ nonisolated final class SoundRepository: @unchecked Sendable {
         try db.query("SELECT COUNT(*) FROM sounds WHERE hidden = 0") { Int($0.int(0)) }.first ?? 0
     }
 
-    func starredCount() throws -> Int {
-        try db.query("SELECT COUNT(*) FROM sounds WHERE hidden = 0 AND starred = 1") { Int($0.int(0)) }.first ?? 0
+    /// Starred sounds, in one room or (nil) everywhere.
+    func starredCount(in room: Room? = nil) throws -> Int {
+        let inRoom = room?.condition.map { " AND " + $0 } ?? ""
+        return try db.query("SELECT COUNT(*) FROM sounds s WHERE s.hidden = 0 AND s.starred = 1\(inRoom)") { Int($0.int(0)) }.first ?? 0
     }
 
-    func addedCount(since date: Date) throws -> Int {
-        try db.query("SELECT COUNT(*) FROM sounds WHERE hidden = 0 AND added_at >= ?", [.double(date.timeIntervalSince1970)]) {
+    /// Sounds added since `date`, in one room or (nil) everywhere.
+    func addedCount(since date: Date, in room: Room? = nil) throws -> Int {
+        let inRoom = room?.condition.map { " AND " + $0 } ?? ""
+        return try db.query("SELECT COUNT(*) FROM sounds s WHERE s.hidden = 0 AND s.added_at >= ?\(inRoom)", [.double(date.timeIntervalSince1970)]) {
             Int($0.int(0))
         }.first ?? 0
     }
@@ -606,7 +620,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 truePeak: optional(row, 37), rms: optional(row, 38), centroid: optional(row, 39), layout: row.text(40)),
             fingerprint: row.text(41),
             music: musicInfo(row),
-            uses: row.isNull(58) ? 0 : Int(row.int(58)), lastUsed: date(row, 59))
+            uses: row.isNull(58) ? 0 : Int(row.int(58)), lastUsed: date(row, 59),
+            artist: row.text(60), album: row.text(61), genre: row.text(62), year: row.isNull(63) ? nil : Int(row.int(63)))
     }
 
     /// The music analysis with what was set by hand on top; nil when there is neither.

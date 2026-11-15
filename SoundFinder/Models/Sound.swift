@@ -49,6 +49,11 @@ nonisolated struct Sound: Identifiable, Hashable, Sendable {
     /// How many times it was handed to another application (Open in, dragged out) or exported, and when last.
     var uses = 0
     var lastUsed: Date?
+    /// Music tags read from the file (Club's collection).
+    var artist = ""
+    var album = ""
+    var genre = ""
+    var year: Int?
 
     var url: URL { URL(fileURLWithPath: path) }
     /// The title when one is set, otherwise the file name.
@@ -297,6 +302,10 @@ nonisolated struct SearchFilters: Sendable {
     var playlistID: Int64?
     /// Only sounds of this type.
     var kind: SoundKind?
+    /// Only sounds that live in this room (nil, or Import: no narrowing).
+    var room: Room?
+    /// Only sounds with no type yet.
+    var unclassifiedOnly = false
     /// Only sounds that pass these rules; with `playlistID`, the list's own sounds pass as well (a smart list).
     var rules: CollectionRules?
 }

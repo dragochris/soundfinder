@@ -102,12 +102,29 @@ final class AudioPlayer {
     }
 
     /// A SoundFinder Bridge plug-in is in the DAW: the sound plays there, on its track, instead of through the Mac's
-    /// output. Looked for when a sound starts, and every second while it is so (no checking while nothing plays).
+    /// output. Looked for at launch, when a plug-in announces itself, when a sound starts, and every second while it
+    /// is so (no checking now and then while there is none).
     private(set) var isPlayingInDAW = false
     @ObservationIgnored private let bridgeWatch: BridgeWatch
     @ObservationIgnored private var bridgeTimer: Timer?
     /// Looks in a row the Bridge was not there.
     @ObservationIgnored private var bridgeMisses = 0
+    @ObservationIgnored private var bridgeNotice: Int32 = NOTIFY_TOKEN_INVALID
+
+    /// A plug-in announces itself when the DAW starts or stops it; the DAW's audio may follow a moment later, so it
+    /// is looked for a few times.
+    private func watchForBridge() {
+        notify_register_dispatch(sf_bridge_notification(), &bridgeNotice, .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForBridge(times: 10) }
+        }
+        followBridge(restart: false)   // a DAW already open
+    }
+
+    private func lookForBridge(times: Int) {
+        followBridge()
+        guard !isPlayingInDAW, times > 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.lookForBridge(times: times - 1) }
+    }
 
     /// Goes to the Bridge when one has come, back to the Mac's output when it has gone for a few seconds. What was
     /// playing goes on from where it was when `restart` is on.
@@ -289,6 +306,7 @@ final class AudioPlayer {
         engine.onFinish = { [weak self] in self?.handleFinished() }
         if engine.isLive {
             restorePlugin()
+            watchForBridge()
             // The plug-in's settings are kept when the app quits, as when its window closes.
             NotificationCenter.default.addObserver(
                 forName: Notification.Name("NSApplicationWillTerminateNotification"), object: nil, queue: .main
@@ -521,8 +539,10 @@ final class AudioPlayer {
             let start = min(max(time, 0), max(duration - 0.001, 0))
             applyRate()
             // following a DAW that plays: in on its next bar
-            let at = syncsTempo && sound.music?.bpm != nil ? DAWSync.shared.nextBar() : nil
-            try engine.play(from: selection.map { max(start, $0.lowerBound) } ?? start, region: selection, loop: isLooping, at: at)
+            let bar = syncsTempo && sound.music?.bpm != nil ? DAWSync.shared.nextBarMoment() : nil
+            try engine.play(
+                from: selection.map { max(start, $0.lowerBound) } ?? start, region: selection, loop: isLooping,
+                at: bar?.hostTime, beat: bar?.beat)
             isPlaying = true
             startTimer()
         } catch {

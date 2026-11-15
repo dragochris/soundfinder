@@ -71,7 +71,19 @@ CREATE TABLE IF NOT EXISTS sounds (
     latitude      REAL,
     longitude     REAL,
     recorded_at   REAL,                        -- Unix timestamp of the recording (BWF origination date)
-    gear          TEXT    NOT NULL DEFAULT ''  -- recorder, preamp…
+    gear          TEXT    NOT NULL DEFAULT '', -- recorder, preamp…
+    -- Music, read from the file's tags (RIFF INFO, ID3, MP4, FLAC), and whether the file says it is a loop or a
+    -- one-shot: 0 nothing, 1 a loop (ACID loop, sampler loop points, Apple Loop), 2 a one-shot (ACID).
+    artist        TEXT    NOT NULL DEFAULT '',
+    album         TEXT    NOT NULL DEFAULT '',
+    genre         TEXT    NOT NULL DEFAULT '',
+    loop_hint     INTEGER NOT NULL DEFAULT 0,
+    year          INTEGER,                     -- release year from the tags; NULL = not known
+    -- Music: 'track' (the Club room) or 'sample' (the Studio room). music_role is the user's decision ('' = not
+    -- decided); music_role_guess is the app's proposal from the metadata, which places the sound until then
+    -- ('' = not worked out yet).
+    music_role    TEXT    NOT NULL DEFAULT '',
+    music_role_guess TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sounds_root ON sounds(root_id);
 CREATE INDEX IF NOT EXISTS idx_sounds_fingerprint ON sounds(fingerprint) WHERE fingerprint != '';
@@ -118,25 +130,28 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sounds_fts USING fts5(
     microphone,
     location,
     gear,
+    artist,
+    album,
+    genre,
     content='sounds',
     content_rowid='id',
     tokenize='unicode61 remove_diacritics 2'
 );
 
 CREATE TRIGGER IF NOT EXISTS sounds_ai AFTER INSERT ON sounds BEGIN
-    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear)
-    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear);
+    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre);
 END;
 CREATE TRIGGER IF NOT EXISTS sounds_ad AFTER DELETE ON sounds BEGIN
-    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear)
-    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear);
+    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre);
 END;
 CREATE TRIGGER IF NOT EXISTS sounds_au
-AFTER UPDATE OF file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear ON sounds BEGIN
-    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear)
-    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear);
-    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear)
-    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear);
+AFTER UPDATE OF file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre ON sounds BEGIN
+    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre);
+    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre);
 END;
 
 -- Every indexed word with its document count; used for "Did you mean" suggestions.
@@ -223,7 +238,7 @@ CREATE TABLE IF NOT EXISTS sound_text_embeddings (
 CREATE TABLE IF NOT EXISTS suggestions (
     id              INTEGER PRIMARY KEY,
     sound_id        INTEGER NOT NULL REFERENCES sounds(id) ON DELETE CASCADE,
-    field           TEXT    NOT NULL,        -- 'kind', 'tag', 'category'
+    field           TEXT    NOT NULL,        -- 'kind', 'tag', 'category', 'role' (Music: track or sample)
     value           TEXT    NOT NULL,
     confidence      REAL    NOT NULL,        -- 0...1
     source          TEXT    NOT NULL,        -- what proposed it: 'folder-names', 'ucs-filename', a model name…
@@ -339,4 +354,4 @@ CREATE TABLE IF NOT EXISTS regions (
 );
 CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
 
-PRAGMA user_version = 20;
+PRAGMA user_version = 22;

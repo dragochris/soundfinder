@@ -96,7 +96,11 @@ struct PlayerPane: View {
                     .help(Text(sound.sampleFormat))
                 Text(sound.channelLabel).font(.callout).foregroundStyle(.secondary)
                     .help(Text(sound.channelDetail))
+                if isMusic { CoverArt(sound: sound) }
                 Text(sound.displayName).font(.callout).lineLimit(1).truncationMode(.middle)
+                if !sound.artist.isEmpty {
+                    Text(sound.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if !isMusic { TempoKeyButton(sound: sound) }
                 Button {
                     library.editingSound = sound

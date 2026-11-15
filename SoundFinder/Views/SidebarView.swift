@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The places (all sounds, recent, starred, the four types), lists, the folder tree of the libraries,
-/// categories, tags and presets. Every section folds away and stays as it was left.
+/// In a room: its places (its sounds, recent, starred, its types), lists, the folder tree of the libraries,
+/// categories, tags and presets. In Import: its pages, and the libraries. Every section folds away and stays as it
+/// was left.
 struct SidebarView: View {
     @Environment(\.library) private var library
     @Binding var isManagingCategories: Bool
@@ -15,12 +16,18 @@ struct SidebarView: View {
 
     var body: some View {
         List {
-            Section {
-                places
-            }
+            if library.room == .importing {
+                Section("Import") {
+                    importPages
+                }
+            } else {
+                Section {
+                    places
+                }
 
-            Section("Lists", isExpanded: $showLists) {
-                lists
+                Section("Lists", isExpanded: $showLists) {
+                    lists
+                }
             }
 
             Section(isExpanded: $showLibraries) {
@@ -40,16 +47,18 @@ struct SidebarView: View {
                 .font(.caption)
             }
 
-            Section("Categories", isExpanded: $showCategories) {
-                categories
-            }
+            if library.room != .importing {
+                Section("Categories", isExpanded: $showCategories) {
+                    categories
+                }
 
-            Section("Tags", isExpanded: $showTags) {
-                tags
-            }
+                Section("Tags", isExpanded: $showTags) {
+                    tags
+                }
 
-            Section("Presets", isExpanded: $showPresets) {
-                presets
+                Section("Presets", isExpanded: $showPresets) {
+                    presets
+                }
             }
         }
         .listStyle(.sidebar)
@@ -62,7 +71,7 @@ struct SidebarView: View {
         }
         .environment(\.sidebarRowSize, iconSize == 1 ? .small : iconSize == 3 ? .large : .medium)
         .safeAreaInset(edge: .bottom) {
-            if library.hasActiveFilters {
+            if library.hasActiveFilters && library.room != .importing {
                 Button("Clear filters") { library.clearFilters() }
                     .padding(8)
             }
@@ -75,10 +84,10 @@ struct SidebarView: View {
         FilterRow(isSelected: !library.hasActiveFilters && library.query.isEmpty) {
             library.showAll()
         } label: {
-            Image(systemName: "waveform").foregroundStyle(Color.accentColor)
-            Text("All Sounds")
+            Image(systemName: library.showsAllRooms ? "waveform" : library.room.symbol).foregroundStyle(Color.accentColor)
+            Text(library.showsAllRooms ? "All Sounds" : library.room.title)
             Spacer()
-            CountText(library.totalCount)
+            CountText(library.showsAllRooms ? library.totalCount : library.roomCounts[library.room.rawValue] ?? 0)
         }
         FilterRow(isSelected: library.showRecents) {
             library.toggleRecents()
@@ -97,7 +106,8 @@ struct SidebarView: View {
             Spacer()
             CountText(library.starredCount)
         }
-        ForEach(SoundKind.allCases) { kind in
+        // the types the room holds, when there are several (Cinema), or all four with All on
+        ForEach(SoundKind.allCases.filter { library.showsAllRooms || (library.room == .cinema && $0 != .music) }) { kind in
             FilterRow(isSelected: library.kindFilter == kind) {
                 library.toggleKind(kind)
             } label: {
@@ -108,53 +118,21 @@ struct SidebarView: View {
             }
             .help(Text(kind.detail))
         }
-        if library.benchCount > 0 || !library.benchEntries.isEmpty || library.isShowingBench {
-            Button {
-                library.onlineLibrary = nil
-                library.isShowingBench = true
-            } label: {
-                HStack {
-                    Image(systemName: "tray.and.arrow.down").foregroundStyle(Color.accentColor)
-                    Text("Bench")
-                    Spacer()
-                    if library.benchCount > 0 { CountText(library.benchCount) }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fontWeight(library.isShowingBench ? .semibold : .regular)
-            .help(Text("New recordings to look at before keeping them: keep, discard, cut into takes"))
+    }
+
+    // MARK: - Import
+
+    /// Import's pages: what came in, what has no type yet, the proposals, the bench, the library's health.
+    @ViewBuilder private var importPages: some View {
+        importRow(.arrived, count: library.recentCount)
+        importRow(.toClassify, count: library.kindCounts[""] ?? 0)
+        if Prefs.currentLevel != .finderOnly || library.pendingSuggestionCount > 0 {
+            importRow(.review, count: library.pendingSuggestionCount, tint: .purple)
         }
-        FilterRow(isSelected: library.isShowingHealth) {
-            library.isShowingHealth = true
-        } label: {
-            Image(systemName: library.healthIssueCount == 0 ? "heart.text.square" : "heart.text.square.fill")
-                .foregroundStyle(library.healthIssueCount == 0 ? Color.green : Color.orange)
-            Text("Library Health")
-            Spacer()
-            if library.healthIssueCount > 0 { CountText(library.healthIssueCount) }
-        }
-        .help(Text("Folders not connected, missing files, and what is new or changed since you last looked"))
-        if library.pendingSuggestionCount > 0, Prefs.currentLevel != .finderOnly {
-            FilterRow(isSelected: library.isShowingReview) {
-                library.isShowingReview = true
-            } label: {
-                Image(systemName: "sparkles").foregroundStyle(Color.purple)
-                Text("Review")
-                Spacer()
-                CountText(library.pendingSuggestionCount)
-            }
-            .help(Text("Proposals waiting for your decision"))
-        }
+        importRow(.bench, count: library.benchCount)
+        importRow(.health, count: library.healthIssueCount, tint: library.healthIssueCount == 0 ? .green : .orange)
         if library.missingCount > 0 || library.showMissing {
-            FilterRow(isSelected: library.showMissing) {
-                library.toggleShowMissing()
-            } label: {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                Text("Missing Files")
-                Spacer()
-                CountText(library.missingCount)
-            }
+            importRow(.missing, count: library.missingCount, tint: .orange)
             .contextMenu {
                 Button("Remove Missing Files…", role: .destructive) {
                     library.isConfirmingRemoveMissing = true
@@ -171,6 +149,23 @@ struct SidebarView: View {
                 CountText(library.hiddenCount)
             }
         }
+    }
+
+    private func importRow(_ page: ImportPage, count: Int, tint: Color = .accentColor) -> some View {
+        Button {
+            library.openImportPage(page)
+        } label: {
+            HStack {
+                Image(systemName: page.symbol).foregroundStyle(tint)
+                Text(page.title)
+                Spacer()
+                if count > 0 { CountText(count) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fontWeight(library.importPage == page ? .semibold : .regular)
+        .help(Text(page.detail))
     }
 
     // MARK: - Lists
@@ -197,6 +192,12 @@ struct SidebarView: View {
                 Button("Rename…") { library.prompt = .renamePlaylist(list) }
                 Button("Export…") { library.requestExport(list) }
                     .disabled(list.count == 0)
+                Menu("Export for DJ Software") {
+                    ForEach(PlaylistFiles.Format.allCases) { format in
+                        Button("\(format.title)…") { library.exportPlaylistFile(list, as: format) }
+                    }
+                }
+                .disabled(list.count == 0)
                 Divider()
                 Button("Delete List", role: .destructive) { library.deletePlaylist(list) }
             }
@@ -354,7 +355,7 @@ private struct FolderRow: View {
             }
             Button {
                 library.onlineLibrary = nil
-                library.isShowingBench = false
+                library.showSoundList()
                 if isSelected { library.clearFolder() } else { library.browse(node.filter) }
             } label: {
                 HStack(spacing: 6) {
@@ -429,7 +430,7 @@ private struct OnlineRow: View {
 
     var body: some View {
         Button {
-            library.isShowingBench = false
+            library.showSoundList()
             library.onlineLibrary = online
         } label: {
             HStack(spacing: 6) {
@@ -509,7 +510,7 @@ private struct FilterRow<Label: View>: View {
     var body: some View {
         Button {
             library.onlineLibrary = nil   // back to the sounds
-            library.isShowingBench = false
+            library.showSoundList()
             action()
         } label: {
             HStack {

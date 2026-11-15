@@ -21,7 +21,7 @@
 			<key>sandboxSafe</key><true/>
 			<key>subtype</key><string>sfBr</string>
 			<key>type</key><string>aumu</string>
-			<key>version</key><integer>2304</integer>
+			<key>version</key><integer>2305</integer>
 			<key>tags</key>
 			<array><string>Synthesizer</string><string>Sampler</string></array>
 		</dict>

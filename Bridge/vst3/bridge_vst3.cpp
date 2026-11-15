@@ -1,15 +1,17 @@
 // SoundFinder Bridge as a VST3 instrument: on a track of its own it plays what SoundFinder plays, in time with the
-// DAW, and tells SoundFinder the DAW's tempo, position and transport. One object is both the processor and the (empty)
-// edit controller.
+// DAW, and tells SoundFinder the DAW's tempo, position and transport. One object is both the processor and the edit
+// controller, with no parameters; its window only says what it is doing.
 #define INIT_CLASS_IID
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/vsttypes.h"
 
+#include "../shared/bridge_view.h"
 #include "../shared/sf_bridge.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -29,6 +31,62 @@ void copyName(String128 target, const char *name) {
     for (; name[index] != 0 && index < 127; index++) target[index] = static_cast<char16>(name[index]);
     target[index] = 0;
 }
+
+/// The window: what the Bridge is doing (bridge_view.mm), a fixed size.
+class BridgeView : public IPlugView {
+public:
+    virtual ~BridgeView() {
+        if (view != nullptr) sf_bridge_view_release(view);
+    }
+
+    tresult PLUGIN_API queryInterface(const TUID iid, void **object) override {
+        if (FUnknownPrivate::iidEqual(iid, FUnknown::iid) || FUnknownPrivate::iidEqual(iid, IPlugView::iid)) {
+            *object = this;
+            addRef();
+            return kResultOk;
+        }
+        *object = nullptr;
+        return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return ++references; }
+    uint32 PLUGIN_API release() override {
+        uint32 left = --references;
+        if (left == 0) delete this;
+        return left;
+    }
+
+    tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+        return std::strcmp(type, kPlatformTypeNSView) == 0 ? kResultTrue : kResultFalse;
+    }
+    tresult PLUGIN_API attached(void *parent, FIDString type) override {
+        if (parent == nullptr || isPlatformTypeSupported(type) != kResultTrue) return kResultFalse;
+        if (view == nullptr) view = sf_bridge_view_create();
+        sf_bridge_view_attach(view, parent);
+        return kResultOk;
+    }
+    tresult PLUGIN_API removed() override {
+        if (view != nullptr) sf_bridge_view_release(view);
+        view = nullptr;
+        return kResultOk;
+    }
+    tresult PLUGIN_API onWheel(float) override { return kResultFalse; }
+    tresult PLUGIN_API onKeyDown(char16, int16, int16) override { return kResultFalse; }
+    tresult PLUGIN_API onKeyUp(char16, int16, int16) override { return kResultFalse; }
+    tresult PLUGIN_API getSize(ViewRect *size) override {
+        if (size == nullptr) return kInvalidArgument;
+        *size = ViewRect(0, 0, sf_bridge_view_width(), sf_bridge_view_height());
+        return kResultOk;
+    }
+    tresult PLUGIN_API onSize(ViewRect *) override { return kResultOk; }
+    tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
+    tresult PLUGIN_API setFrame(IPlugFrame *) override { return kResultOk; }
+    tresult PLUGIN_API canResize() override { return kResultFalse; }
+    tresult PLUGIN_API checkSizeConstraint(ViewRect *rect) override { return getSize(rect); }
+
+private:
+    std::atomic<uint32> references{1};
+    void *view = nullptr;
+};
 
 class BridgeInstrument : public IComponent, public IAudioProcessor, public IProcessContextRequirements, public IEditController {
 public:
@@ -94,6 +152,7 @@ public:
     tresult PLUGIN_API activateBus(MediaType, BusDirection, int32, TBool) override { return kResultOk; }
     tresult PLUGIN_API setActive(TBool) override {
         synced = false;
+        sf_bridge_announce();
         return kResultOk;
     }
     tresult PLUGIN_API setState(IBStream *) override { return kResultOk; }   // nothing to keep yet
@@ -159,7 +218,9 @@ public:
     ParamValue PLUGIN_API getParamNormalized(ParamID) override { return 0; }
     tresult PLUGIN_API setParamNormalized(ParamID, ParamValue) override { return kResultOk; }
     tresult PLUGIN_API setComponentHandler(IComponentHandler *) override { return kResultOk; }
-    IPlugView *PLUGIN_API createView(FIDString) override { return nullptr; }
+    IPlugView *PLUGIN_API createView(FIDString name) override {
+        return name != nullptr && std::strcmp(name, ViewType::kEditor) == 0 ? new BridgeView() : nullptr;
+    }
 
 private:
     uint64_t instance() const { return reinterpret_cast<uint64_t>(this); }
@@ -221,7 +282,7 @@ public:
         TUID cid;
         effectID.toTUID(cid);
         *info = PClassInfo2(cid, PClassInfo::kManyInstances, kVstAudioEffectClass, "SoundFinder Bridge", 0, PlugType::kInstrumentSampler,
-                            "SoundFinder", "0.9.0", kVstVersionString);
+                            "SoundFinder", "0.9.1", kVstVersionString);
         return kResultOk;
     }
     tresult PLUGIN_API createInstance(FIDString cid, FIDString iid, void **object) override {

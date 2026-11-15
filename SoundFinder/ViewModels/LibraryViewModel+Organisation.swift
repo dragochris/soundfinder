@@ -120,6 +120,7 @@ extension LibraryViewModel {
             let undo = try repository.setFolderKind(kind, rootID: node.rootID, path: node.path)
             record("kind", "Type \(kind?.title ?? "none") for the folder \(displayName(node))", undo: undo)
         }
+        proposeRoles()
         markCatalogChanged()
         refresh()
     }
@@ -260,6 +261,27 @@ extension LibraryViewModel {
         filters.playlistID = playlist.id
         let sounds = (try? repository.search(SearchQuery(), filters: filters, limit: 1_000_000)) ?? []
         requestExport(sounds, title: playlist.name)
+    }
+
+    /// Writes the list as an M3U playlist or a Rekordbox XML pointing at the original files (a smart list with what
+    /// its rules find too); missing files are left out.
+    func exportPlaylistFile(_ playlist: PlaylistInfo, as format: PlaylistFiles.Format) {
+        guard let repository else { return }
+        var filters = SearchFilters()
+        filters.playlistID = playlist.id
+        if playlist.smart { filters.rules = playlist.rules }
+        let tracks = ((try? repository.search(SearchQuery(), filters: filters, limit: 1_000_000)) ?? []).filter { !$0.missing }
+        guard !tracks.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.title = String(localized: "Export “\(playlist.name)” as \(format.title)")
+        panel.nameFieldStringValue = playlist.name + "." + format.fileExtension
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try PlaylistFiles.text(format, name: playlist.name, tracks: tracks).write(to: url, atomically: true, encoding: .utf8)
+            record("export", "Exported “\(playlist.name)” (\(tracks.count) tracks) as \(format.title) to \(url.path)")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     /// Asks for a folder, then exports into a new subfolder named after the list.

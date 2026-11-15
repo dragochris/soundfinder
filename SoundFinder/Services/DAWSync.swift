@@ -102,11 +102,18 @@ final class DAWSync {
 
     /// When the next bar starts (host time), while the DAW plays.
     func nextBar(after hostTime: UInt64 = mach_absolute_time()) -> UInt64? {
+        nextBarMoment(after: hostTime)?.hostTime
+    }
+
+    /// The next bar, as a host time and as the DAW's beat. The beat comes from the Bridge, with the DAW's own frame
+    /// for it: playing through the Bridge, a sound is placed by the beat, to the frame (host times jitter with the
+    /// DAW's audio thread).
+    func nextBarMoment(after hostTime: UInt64 = mach_absolute_time()) -> (hostTime: UInt64, beat: Double?)? {
         guard let state = state(atHostTime: hostTime), state.isPlaying, state.bpm > 0 else { return nil }
         let bar = state.beatsPerBar
         var beatsToGo = (state.beat / bar).rounded(.up) * bar - state.beat
         if beatsToGo < 0.05 { beatsToGo += bar }   // too close to make it: the one after
         let seconds = beatsToGo * 60 / state.bpm
-        return hostTime + AVAudioTime.hostTime(forSeconds: seconds)
+        return (hostTime + AVAudioTime.hostTime(forSeconds: seconds), source == .bridge ? state.beat + beatsToGo : nil)
     }
 }

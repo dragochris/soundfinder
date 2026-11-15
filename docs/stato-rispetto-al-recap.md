@@ -265,3 +265,76 @@ frequenza della DAW, a passo col suo clock, circa 43 ms avanti, in un anello con
 frame. Il menu dell'uscita lo mostra. Verificato: `Tests/run.sh` 1123 controlli, 0 errori (anello, sincronia, andata e
 ritorno); finto host VST3 ALL OK (due istanze, stesso frame); `auval` AU VALIDATION SUCCEEDED. Non provato in una DAW
 vera. REAPER con anticipative FX: va armata o monitorata la traccia.
+
+## Prima prova in Logic e risposte (04/11/2026)
+
+Provato dall'utente in Logic: il Bridge si carica, SoundFinder suona sulla sua traccia. Visti tre problemi:
+1. **Passaggio non automatico** (si passava solo al primo play). Ora il plug-in, quando la DAW lo avvia o lo toglie,
+   lo annuncia (notifica di sistema, non dal thread audio) e SoundFinder guarda subito, poi qualche volta per 5 s;
+   guarda anche all'avvio. Nessun controllo periodico quando il Bridge non c'è. Test: "follow the bridge".
+2. **Non perfettamente a tempo.** Nelle preferenze dell'app "Follow the DAW's Tempo" era spento e la sorgente del
+   tempo su Off: in quel caso un suono parte quando lo si clicca, non sulla battuta. Da chiarire con l'utente (vedi
+   sotto). Risposta dell'utente: il tempo della DAW si segue a mano (metronomo ▸ SoundFinder Bridge e "Follow the
+   DAW's Tempo"), non da solo quando si suona nella DAW. Migliorato comunque il caso a tempo: la battuta si piazza con il beat e il frame della DAW (prima con
+   l'ora, che oscilla con il thread audio della DAW: in prova fuori di oltre 5 ms con 4 ms di oscillazione, ora sul
+   frame); se SoundFinder resta un attimo indietro recupera senza spostare ciò che suona. Il limiter aggiunge 2 ms
+   (96 frame), il time stretch nulla: non compensati. Test: "bridge beat" (con il codice vecchio fallisce).
+3. **Salto con il clic che non andava al secondo giusto**, sparito riaprendo l'app. Non riprodotto: test "bridge
+   seek" (salto mentre suona nella DAW, anche dopo il passaggio dalle casse) passa. Da osservare.
+
+Fatto inoltre: finestra minima del Bridge (VST3 e Audio Unit, inglese o italiano come il Mac): suona su questa
+traccia / pronto / in attesa dell'audio della DAW, con frequenza, BPM, tempo in chiave e trasporto; `auval` trova la
+vista Cocoa. Versione dei plug-in 0.9.1. Indirizzo per i crash: dragochristian@icloud.com. Privacy e condizioni in
+`docs/legal/` (app gratuita, pubblicata da Christian Drago); manca il paese per la legge applicabile, da far
+rivedere. Verificato: `Tests/run.sh` 1131 controlli, 0 errori; host VST3 ALL OK; AU VALIDATION SUCCEEDED; build
+dell'app riuscita. Non provato in Logic.
+
+Ancora da dare: repository per le versioni (serve un account GitHub con un repository; la chiave di Sparkle la genero
+io quando c'è).
+
+## Stanze, fase 1 (10/11/2026)
+
+Il concetto è in `docs/proposta-stanze.md`. Fatto in questa fase:
+
+- **Barra delle stanze** in basso: Import · Studio · Club · Cinema, una alla volta; clic destro per mostrare o
+  nascondere Studio, Club e Cinema; al primo avvio "What do you do?"; l'app si riapre nell'ultima stanza. Nessuna
+  scorciatoia (decisione).
+- **Stanze come filtri per tipo**: Cinema = Foley/Field, Sound design, Processed; Studio = campioni Music; Club = brani
+  Music. *All* accanto alla ricerca mostra tutto. I conteggi di stanza, Recently Added e Starred sono della stanza.
+- **Brano o campione** (schema v21): proposta dai metadati (loop/one-shot nel file, artista e album, nomi, la durata solo
+  come indizio), che colloca il suono finché non decidi; blocchi in Review (*Accept*, *Sample Instead* / *Track
+  Instead*), e a mano dal menu della riga. Sul catalogo (copia): 6 552 brani del disco musica proposti come Track dai
+  tag, all'86 % in media.
+- **Import**: Arrived, To Classify, Review, Bench, Library Health, Missing Files, Hidden Clips, con cartelle e Online;
+  Review e Library Health sono pagine.
+- **Trovato e corretto in parte**: la lettura dei tag di mp3, m4a e flac non funzionava (0 titoli su circa 9 000 file).
+  Ora si leggono artista, album, genere, titolo, commento e designer (risposta "leggi tutto" del 12/11/2026): il titolo
+  compare nella colonna Name come per i WAV.
+- Test: 1192 controlli, 0 errori; controllo senza finestra su una copia del catalogo: tutto ok, blocchi del main thread
+  come prima (sotto 400 ms).
+
+Non ancora: le colonne e le sidebar diverse per stanza, la condivisione per stanza con gli amici (deciso, ma è per
+dopo), le funzioni di Studio e Club (fasi 2 e 3).
+
+## Club, fase 2 (13/11/2026)
+
+Risposte usate (proposte del 12/11, "continua a lavorare"): anno sì, etichetta discografica no, copertina letta dal
+file e non salvata, compatibili entro ±6 % con metà e doppio, M3U con percorsi completi, XML per Rekordbox della lista
+scelta.
+
+- **Collezione**: anno (schema v22), colonne Artist, Album, Genre, Year con disposizione propria del Club; artista,
+  album e genere nella ricerca (indice ricostruito); regole delle liste smart.
+- **Browser** Generi → Artisti → Album in cima alla lista del Club.
+- **Brani compatibili** (clic destro su un suono Music).
+- **Esporta per software DJ** (clic destro su una lista): M3U o XML per Rekordbox.
+- **Copertina e artista** nel player; per i FLAC lettura del blocco immagine (AVFoundation non la dà).
+- **Crash del 13/11 corretto**: Find Similar si chiudeva sui due file "NaN.wav" (campioni non validi); ora l'analisi
+  non produce NaN e i vettori non validi già salvati sono scartati.
+- Test: 1252 controlli; i nuovi passano. I due test del Bridge (tempi al campione) falliscono mentre iZotope RX 11
+  lavora al 50–100 % di CPU: alle 9:39 passavano e il codice audio non è cambiato. Rilanciati il 15/11 con RX chiuso:
+  1252 controlli, 0 errori. Il controllo senza finestra dà gli
+  stessi errori anche sulla versione del commit precedente, con lo stesso carico.
+- Notato, non toccato: *Export…* di una lista smart esporta solo i suoni messi a mano, non quelli delle regole.
+
+Restano chiavette ed eventi, da provare con le tue chiavette.
+

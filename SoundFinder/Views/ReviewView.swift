@@ -7,6 +7,8 @@ import SwiftUI
 struct ReviewView: View {
     @Environment(\.library) private var library
     @Environment(\.dismiss) private var dismiss
+    /// Shown as a page of Import, filling it, with no Close button.
+    var embedded = false
     @AppStorage(Prefs.reviewThreshold) private var threshold = 0.85
     @State private var blocks: [ReviewBlock] = []
     @State private var confident = 0
@@ -88,12 +90,15 @@ struct ReviewView: View {
                 }
                 .help(Text("Makes the proposals that are switched on for every sound; ones you already decided are not asked again"))
                 Spacer()
-                Button("Close") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                if !embedded {
+                    Button("Close") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
             }
         }
         .padding()
-        .frame(width: 760)
+        .frame(width: embedded ? nil : 760)
+        .frame(maxWidth: embedded ? .infinity : nil, maxHeight: embedded ? .infinity : nil, alignment: .topLeading)
         .onAppear {
             library.prepareReview()
             reload()
@@ -136,6 +141,9 @@ private struct BlockRow: View {
                     if block.field == .kind, let kind = SoundKind(rawValue: block.value) {
                         Image(systemName: kind.symbol).foregroundStyle(kind.color)
                     }
+                    if block.field == .role, let role = MusicRole(rawValue: block.value) {
+                        Image(systemName: role == .track ? Room.club.symbol : Room.studio.symbol).foregroundStyle(.secondary)
+                    }
                     Text(value).lineLimit(1)
                 }
                 Label(place, systemImage: block.scope.rule.scope == "prefix" ? "textformat" : "folder")
@@ -152,7 +160,13 @@ private struct BlockRow: View {
                 .frame(width: 40, alignment: .trailing)
                 .help(Text("Average confidence. Proposed by: \(block.sources.joined(separator: ", "))"))
             Button("Show") { act(.show) }
-            Button("Reject") { act(.reject) }
+            if block.field == .role, let role = MusicRole(rawValue: block.value) {
+                // one or the other: saying no is choosing the other
+                Button("\(role.other.title) Instead") { act(.reject) }
+                    .help(Text("These sounds go to \(role.other == .track ? Room.club.title : Room.studio.title) instead"))
+            } else {
+                Button("Reject") { act(.reject) }
+            }
             if block.field == .kind {
                 Menu("Change") {
                     ForEach(SoundKind.allCases.filter { $0.rawValue != block.value }) { kind in

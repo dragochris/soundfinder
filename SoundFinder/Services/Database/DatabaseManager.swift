@@ -59,7 +59,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     // MARK: - Schema
 
     /// Version that schema.sql creates. Bump it together with a new entry in `migrations`.
-    static let currentVersion = 20
+    static let currentVersion = 22
 
     /// `migrations[n]` upgrades a database from version n to n + 1.
     private static let migrations: [Int: (DatabaseManager) throws -> Void] = [
@@ -482,6 +482,68 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                 keep      INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
+            """)
+        },
+        // v21 -> v22: Club's collection. The release year, and artist, album and genre in the search index (rebuilt).
+        21: { db in
+            try db.execute("""
+            ALTER TABLE sounds ADD COLUMN year INTEGER;
+            DROP TRIGGER IF EXISTS sounds_ai;
+            DROP TRIGGER IF EXISTS sounds_ad;
+            DROP TRIGGER IF EXISTS sounds_au;
+            DROP TABLE IF EXISTS sounds_vocab;
+            DROP TABLE IF EXISTS sounds_fts;
+            CREATE VIRTUAL TABLE IF NOT EXISTS sounds_fts USING fts5(
+                file_name,
+                folders,
+                library,
+                title,
+                description,
+                designer,
+                keywords,
+                source,
+                licence,
+                microphone,
+                location,
+                gear,
+                artist,
+                album,
+                genre,
+                content='sounds',
+                content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS sounds_ai AFTER INSERT ON sounds BEGIN
+                INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+                VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre);
+            END;
+            CREATE TRIGGER IF NOT EXISTS sounds_ad AFTER DELETE ON sounds BEGIN
+                INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+                VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre);
+            END;
+            CREATE TRIGGER IF NOT EXISTS sounds_au
+            AFTER UPDATE OF file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre ON sounds BEGIN
+                INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+                VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre);
+                INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
+                VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre);
+            END;
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS sounds_vocab USING fts5vocab(sounds_fts, 'row');
+            INSERT INTO sounds_fts(sounds_fts) VALUES('rebuild');
+            """)
+        },
+        // v20 -> v21: the rooms. Music tags and loop information read from the files (MetadataReader.version went
+        // up, so the next scan fills them in), and whether a Music sound is a track or a sample.
+        20: { db in
+            try db.execute("""
+            ALTER TABLE sounds ADD COLUMN artist TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN album TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN genre TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN loop_hint INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE sounds ADD COLUMN music_role TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN music_role_guess TEXT NOT NULL DEFAULT '';
             """)
         },
         // v18 -> v19: how many times each sound was used.

@@ -2,6 +2,9 @@
 // the DAW, and tells SoundFinder the DAW's tempo, position and transport.
 #include <AudioUnitSDK/MusicDeviceBase.h>
 
+#include <AudioUnit/AudioUnitProperties.h>
+
+#include "../shared/bridge_view.h"
 #include "../shared/sf_bridge.h"
 
 class BridgeAU final : public ausdk::MusicDeviceBase {
@@ -14,6 +17,7 @@ public:
         if (OSStatus status = ausdk::MusicDeviceBase::Initialize(); status != noErr) return status;
         if (shared == nullptr) shared = sf_bridge_open();
         synced = false;
+        sf_bridge_announce();
         return noErr;
     }
 
@@ -23,12 +27,36 @@ public:
             sf_bridge_close(shared);
             shared = nullptr;
         }
+        sf_bridge_announce();
         ausdk::MusicDeviceBase::Cleanup();
     }
 
     OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
         synced = false;
         return ausdk::MusicDeviceBase::Reset(scope, element);
+    }
+
+    /// The window: what the Bridge is doing (bridge_view.mm).
+    OSStatus GetPropertyInfo(AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element, UInt32 &size, bool &writable) override {
+        if (id == kAudioUnitProperty_CocoaUI && scope == kAudioUnitScope_Global) {
+            size = sizeof(AudioUnitCocoaViewInfo);
+            writable = false;
+            return noErr;
+        }
+        return ausdk::MusicDeviceBase::GetPropertyInfo(id, scope, element, size, writable);
+    }
+
+    OSStatus GetProperty(AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement element, void *data) override {
+        if (id == kAudioUnitProperty_CocoaUI && scope == kAudioUnitScope_Global) {
+            CFBundleRef bundle = CFBundleGetBundleWithIdentifier(CFSTR("com.christiandragopersonalteam.SoundFinder.bridge.au"));
+            if (bundle == nullptr) return kAudioUnitErr_InvalidProperty;
+            // the host releases both
+            auto *info = static_cast<AudioUnitCocoaViewInfo *>(data);
+            info->mCocoaAUViewBundleLocation = CFBundleCopyBundleURL(bundle);
+            info->mCocoaAUViewClass[0] = CFStringCreateWithCString(nullptr, sf_bridge_view_factory_name(), kCFStringEncodingUTF8);
+            return noErr;
+        }
+        return ausdk::MusicDeviceBase::GetProperty(id, scope, element, data);
     }
 
     bool StreamFormatWritable(AudioUnitScope, AudioUnitElement) override { return !IsInitialized(); }

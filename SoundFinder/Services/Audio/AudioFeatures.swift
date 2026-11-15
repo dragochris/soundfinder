@@ -223,6 +223,7 @@ nonisolated enum AudioFeatures {
             mean(flatnesses),
         ]
         result += bands
-        return result
+        // a file of NaN or infinite samples must not give NaN features: they would break every ranking
+        return result.map { $0.isFinite ? $0 : 0 }
     }
 }

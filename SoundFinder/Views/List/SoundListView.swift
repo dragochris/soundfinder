@@ -178,7 +178,9 @@ final class SoundListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         if newLayout != layout, let table = tableView {
             ColumnLayout.capture(table).save(layout)
             layout = newLayout
-            apply(ColumnLayout.load(newLayout) ?? ColumnLayout.defaultMusic(from: ColumnLayout.capture(table)), to: table)
+            let general = ColumnLayout.load(.general) ?? ColumnLayout.capture(table)
+            apply(ColumnLayout.load(newLayout) ?? (newLayout == .club ? ColumnLayout.defaultClub(from: general)
+                : newLayout == .music ? ColumnLayout.defaultMusic(from: general) : general), to: table)
         }
         if newAppearance != appearance, let table = tableView {
             appearance = newAppearance
@@ -494,7 +496,8 @@ struct SoundContextMenu: View {
 
 /// The columns of the list as the user left them: order, widths of the resizable ones, and which are hidden.
 struct ColumnLayout: Codable, Equatable {
-    enum Name: String { case general, music }
+    /// `general` for most lists, `music` for Music and the Studio room, `club` for the Club room.
+    enum Name: String { case general, music, club }
 
     var order: [String]
     var widths: [String: Double]
@@ -522,6 +525,22 @@ struct ColumnLayout: Codable, Equatable {
     static func defaultMusic(from general: ColumnLayout) -> ColumnLayout {
         var layout = general
         layout.hidden.removeAll { $0 == "bpm" || $0 == "quality" }
+        return layout
+    }
+
+    /// Club the first time: the other lists' layout as a music collection: name, artist, album, genre, year, tempo
+    /// and key, duration, rating, tags; the sound-effects columns hidden.
+    static func defaultClub(from general: ColumnLayout) -> ColumnLayout {
+        var layout = general
+        let shown = ["artist", "album", "genre", "year", "bpm"]
+        let hidden = ["description", "categories", "channels", "sampleFormat", "loudness", "library", "quality"]
+        layout.hidden.removeAll { shown.contains($0) }
+        layout.hidden += hidden.filter { !layout.hidden.contains($0) }
+        // the collection right after the name
+        let collection = shown.filter { layout.order.contains($0) }
+        layout.order.removeAll { collection.contains($0) }
+        let after = (layout.order.firstIndex(of: "name") ?? 0) + 1
+        layout.order.insert(contentsOf: collection, at: min(after, layout.order.count))
         return layout
     }
 

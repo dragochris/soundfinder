@@ -16,6 +16,7 @@ struct ContentView: View {
     @AppStorage(Prefs.analyzeAudio) private var analyzeAudio = true
     @AppStorage(Prefs.naturalLanguage) private var naturalLanguage = false
     @AppStorage(Prefs.showFilterBar) private var showFilterBar = false
+    @AppStorage(Prefs.showClubBrowser) private var showClubBrowser = true
 
     /// The sound the toolbar, waveform and Space key act on: only when exactly one is selected.
     private var selectedSound: Sound? {
@@ -28,7 +29,11 @@ struct ContentView: View {
     }
 
     var body: some View {
-        normalLayout
+        VStack(spacing: 0) {
+            normalLayout
+            Divider()
+            RoomBar()
+        }
         .task(id: library.query) {
             // Wait for a pause in typing, so a large library is not searched on every key.
             try? await Task.sleep(for: .milliseconds(140))
@@ -70,12 +75,6 @@ struct ContentView: View {
         .sheet(isPresented: $isManagingCategories) { CategoryManagerView() }
         .sheet(item: Binding(get: { library.importPlan }, set: { library.importPlan = $0 })) { plan in
             ImportSheet(plan: plan)
-        }
-        .sheet(isPresented: Binding(
-            get: { library.isShowingReview },
-            set: { library.isShowingReview = $0 })
-        ) {
-            ReviewView()
         }
         .sheet(item: Binding(
             get: { library.editingMetadata },
@@ -136,6 +135,10 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if library.isShowingBench {
                     BenchView()
+                } else if library.isShowingReview {
+                    ReviewView(embedded: true)
+                } else if library.isShowingHealth {
+                    ScrollView { HealthView(embedded: true) }
                 } else if let online = library.onlineLibrary {
                     OnlineLibraryView(online: online)
                 } else {
@@ -144,9 +147,12 @@ struct ContentView: View {
                 Divider()
                 StatusBar()
             }
-            .navigationTitle(library.isShowingBench ? String(localized: "Bench") : library.onlineLibrary?.name ?? library.contextTitle)
-            .navigationSubtitle(library.onlineLibrary != nil ? Text("Online") : Text(library.catalogueName == "Library"
-                ? "\(library.sounds.count) sounds" : "\(library.sounds.count) sounds · \(library.catalogueName)"))
+            .navigationTitle(library.importPage.flatMap { [.bench, .review, .health].contains($0) ? $0.title : nil }
+                ?? library.onlineLibrary?.name ?? library.contextTitle)
+            .navigationSubtitle(library.onlineLibrary != nil ? Text("Online")
+                : [.bench, .review, .health].contains(library.importPage) ? Text(library.catalogueName == "Library" ? "" : library.catalogueName)
+                : Text(library.catalogueName == "Library"
+                    ? "\(library.sounds.count) sounds" : "\(library.sounds.count) sounds · \(library.catalogueName)"))
             .toolbar { toolbar }
             // Drop an audio file from Finder to find library sounds that sound like it.
             .dropDestination(for: URL.self) { urls, _ in
@@ -189,9 +195,14 @@ struct ContentView: View {
                     FilterBar()
                     Divider()
                 }
+                if showClubBrowser && library.room == .club && !library.showsAllRooms {
+                    ClubBrowser()
+                    Divider()
+                }
                 PlayerSplit(sound: selectedSound) {
                     VStack(spacing: 0) {
                         if let source = library.similarSource { similarBanner(source) }
+                        if let source = library.compatibleSource { compatibleBanner(source) }
                         if library.showMissing { missingBanner }
                         if let title = library.folderFilterTitle { folderBanner(title) }
                         if library.changeFilter != nil { changesBanner }
@@ -230,6 +241,23 @@ struct ContentView: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
                 .help(Text("Clear search"))
+            }
+
+            if library.room == .club {
+                Toggle(isOn: $showClubBrowser) {
+                    Image(systemName: "rectangle.split.3x1")
+                }
+                .toggleStyle(.button)
+                .buttonStyle(.borderless)
+                .help(Text("Browser: genres, artists and albums"))
+            }
+
+            if library.room != .importing {
+                Toggle(isOn: Binding(get: { library.showsAllRooms }, set: { library.setShowsAllRooms($0) })) {
+                    Text("All")
+                }
+                .toggleStyle(.button)
+                .help(Text("Every room's sounds, not only \(library.room.title)'s"))
             }
 
             Toggle(isOn: $naturalLanguage) {
@@ -320,6 +348,16 @@ struct ContentView: View {
                     library.hasActiveFilters ? "Nothing matches with these filters on: try without them, or other words."
                         : "Check the spelling, or try more general words.")
         }
+        if library.importPage == .arrived && library.query.isEmpty {
+            return ("Nothing new", ImportPage.arrived.symbol, "No sounds were added in the last seven days. Import brings in a folder or files.")
+        }
+        if library.importPage == .toClassify && library.query.isEmpty {
+            return ("Everything has a type", ImportPage.toClassify.symbol, "Every sound is in its room.")
+        }
+        if library.room != .importing, !library.showsAllRooms, !library.hasActiveFilters {
+            return ("Nothing in \(library.room.title) yet", library.room.symbol,
+                    "\(library.room.detail). Sounds come here by their type: give them one in Import ▸ To Classify, or switch on All to see every room.")
+        }
         if library.hasActiveFilters {
             return ("Nothing here with these filters", "line.3.horizontal.decrease.circle",
                     "No sound matches everything chosen in the sidebar and the filter bar. Clear some of them.")
@@ -341,6 +379,25 @@ struct ContentView: View {
                 }
                 Spacer()
                 Button("Done") { library.clearSimilar() }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.12))
+            Divider()
+        }
+    }
+
+    // MARK: - Compatible tracks banner
+
+    private func compatibleBanner(_ source: CompatibleSource) -> some View {
+        let about = [source.music.camelot, source.music.bpm.map { "\(Int($0.rounded())) BPM" }].compactMap { $0 }.joined(separator: " · ")
+        return VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "dial.medium").foregroundStyle(Color.accentColor)
+                Text("Compatible with “\(source.title)” (\(about)): its key or a step around the Camelot wheel, at almost the same tempo")
+                    .lineLimit(1)
+                Spacer()
+                Button("Done") { library.clearCompatible() }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -498,6 +555,8 @@ private struct OrganisationSheets: ViewModifier {
     @Environment(\.library) private var library
     /// The automation level has not been chosen yet: asked once, at first launch.
     @State private var isChoosingLevel = Prefs.chosenLevel == nil
+    /// Then the rooms (also asked once of those who had the app before the rooms).
+    @State private var isChoosingRooms = Prefs.chosenLevel != nil && !UserDefaults.standard.bool(forKey: Prefs.roomsChosen)
 
     func body(content: Content) -> some View {
         content
@@ -516,10 +575,10 @@ private struct OrganisationSheets: ViewModifier {
             ) { list in
                 QuickTagSheet(sounds: list.sounds)
             }
-            .sheet(isPresented: $isChoosingLevel) { AutomationLevelSheet() }
-            .sheet(isPresented: Binding(get: { library.isShowingHealth }, set: { library.isShowingHealth = $0 })) {
-                HealthView()
-            }
+            .sheet(isPresented: $isChoosingLevel, onDismiss: {
+                if !UserDefaults.standard.bool(forKey: Prefs.roomsChosen) { isChoosingRooms = true }
+            }) { AutomationLevelSheet() }
+            .sheet(isPresented: $isChoosingRooms) { RoomsSheet() }
             .sheet(item: Binding(get: { library.missingSearch }, set: { library.missingSearch = $0 })) { search in
                 MissingSearchSheet(search: search)
             }

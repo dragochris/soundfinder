@@ -3,8 +3,8 @@ import Foundation
 /// Finds what macOS wrote the last time SoundFinder crashed, so it can be shown and, if the person wants, sent.
 /// Nothing leaves the Mac by itself.
 nonisolated enum CrashReports {
-    /// Where the reports go, in the Mail message; empty until there is one, and then the person fills it in.
-    static let address = ""
+    /// Where the reports go, in the Mail message: SoundFinder's support.
+    static let address = "dragochristian@icloud.com"
 
     static var folder: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)

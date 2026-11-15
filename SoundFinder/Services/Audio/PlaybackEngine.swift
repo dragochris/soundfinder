@@ -348,8 +348,9 @@ final class PlaybackEngine {
 
     /// Plays from `time`. With a `region` it stays inside it and stops at its end, or goes round and
     /// round when `loop` is on (a whole-file loop when there is no region). With `hostTime` it starts then
-    /// (in time with a DAW) instead of at once.
-    func play(from time: Double, region: ClosedRange<Double>? = nil, loop: Bool = false, at hostTime: UInt64? = nil) throws {
+    /// (in time with a DAW) instead of at once; through the Bridge, on the DAW's `beat` when it is given.
+    func play(from time: Double, region: ClosedRange<Double>? = nil, loop: Bool = false, at hostTime: UInt64? = nil,
+              beat: Double? = nil) throws {
         guard let file, let info else { throw PlaybackError.unreadable }
         try startEngine()
         let wasAudible = isAudible
@@ -416,7 +417,7 @@ final class PlaybackEngine {
         }
         if let hostTime, let bridge {
             // the DAW's moment, on the engine's timeline (too close to make: at once)
-            if let sample = bridge.sampleTime(forHostTime: hostTime) {
+            if let sample = beat.flatMap({ bridge.sampleTime(forBeat: $0) }) ?? bridge.sampleTime(forHostTime: hostTime) {
                 player.play(at: AVAudioTime(sampleTime: sample, atRate: bridge.sampleRate))
                 return
             }

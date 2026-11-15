@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import Foundation
 
 /// Descriptive text found inside an audio file.
@@ -9,13 +10,22 @@ nonisolated struct EmbeddedMetadata: Equatable, Sendable {
     var keywords = ""
     /// Source, recording place and gear, from iXML / BWF when the file has them.
     var info = RecordingInfo()
+    /// Music tags (RIFF INFO, ID3, MP4, FLAC).
+    var artist = ""
+    var album = ""
+    var genre = ""
+    /// Release year (from a date or a year tag).
+    var year: Int?
+    /// Whether the file says it is a loop or a one-shot (ACID chunk, sampler loop, Apple Loop).
+    var loopHint = MusicRole.LoopHint.none
 }
 
 /// Reads descriptive metadata from the file itself, without decoding audio:
-/// WAV (BWF `bext`, RIFF INFO, iXML), AIFF text chunks, and ID3/iTunes-style tags through AVFoundation.
+/// WAV (BWF `bext`, RIFF INFO, iXML), AIFF text chunks, ID3/iTunes-style tags through AVFoundation, and the
+/// music tags of mp3, m4a and flac through Core Audio.
 nonisolated enum MetadataReader {
     /// Bump when the reader learns something new, so existing sounds are re-read on the next scan.
-    static let version = 3
+    static let version = 6
 
     private static let maxTextLength = 2_000
 
@@ -37,6 +47,9 @@ nonisolated enum MetadataReader {
         result.info.microphone = clean(result.info.microphone)
         result.info.location = clean(result.info.location)
         result.info.gear = clean(result.info.gear)
+        result.artist = clean(result.artist)
+        result.album = clean(result.album)
+        result.genre = clean(result.genre)
         return result
     }
 
@@ -84,6 +97,17 @@ nonisolated enum MetadataReader {
                 if let data = read(handle, at: body, count: min(length, 262_144)) {
                     iXML = String(decoding: data, as: UTF8.self)
                 }
+            case "acid":
+                // ACID: flags first; bit 0 set = a one-shot, clear = a loop
+                if let data = read(handle, at: body, count: 4), data.count == 4 {
+                    result.loopHint = littleEndian32(data, 0) & 1 != 0 ? .oneShot : .loop
+                }
+            case "smpl":
+                // sampler chunk: the number of loops is the eighth field
+                if result.loopHint == .none, let data = read(handle, at: body, count: 32), data.count == 32,
+                   littleEndian32(data, 28) > 0 {
+                    result.loopHint = .loop
+                }
             default:
                 break
             }
@@ -106,7 +130,8 @@ nonisolated enum MetadataReader {
         return result
     }
 
-    /// RIFF INFO sub-chunks: INAM title, IART artist, ICMT comment, ISBJ subject, IKEY keywords.
+    /// RIFF INFO sub-chunks: INAM title, IART artist, ICMT comment, ISBJ subject, IKEY keywords, IPRD album,
+    /// IGNR genre.
     private static func parseInfo(
         _ data: Data, from start: Int, into result: inout EmbeddedMetadata, description: inout String
     ) {
@@ -119,7 +144,10 @@ nonisolated enum MetadataReader {
             let value = text(data, bodyStart, length)
             switch id {
             case "INAM": result.title = value
-            case "IART": result.designer = value
+            case "IART": result.designer = value; result.artist = value
+            case "IPRD": result.album = value
+            case "IGNR": result.genre = value
+            case "ICRD": result.year = year(in: value)
             case "IKEY": result.keywords = value
             case "ICMT": description = value
             case "ISBJ": if description.isEmpty { description = value }
@@ -180,6 +208,13 @@ nonisolated enum MetadataReader {
             let id = string(head, 0, 4)
             let length = UInt64(bigEndian32(head, 4))
             let body = offset + 8
+            if id == "basc" {
+                result.loopHint = .loop   // an Apple Loop
+            } else if id == "INST", result.loopHint == .none,
+                      let data = read(handle, at: body, count: 10), data.count == 10,
+                      UInt16(data[data.startIndex + 8]) << 8 | UInt16(data[data.startIndex + 9]) != 0 {
+                result.loopHint = .loop   // the sustain loop plays
+            }
             if ["NAME", "AUTH", "ANNO"].contains(id),
                let data = read(handle, at: body, count: min(length, 4_096)) {
                 let value = text(data, 0, data.count)
@@ -208,7 +243,29 @@ nonisolated enum MetadataReader {
             default: break
             }
         }
+        readMusicTags(url: url, into: &result)
         return result
+    }
+
+    /// The tags of an mp3, m4a or flac through Core Audio's info dictionary: artist, album and genre, and the title,
+    /// comment and artist (as designer) where AVFoundation found none (its synchronous `commonMetadata` comes back
+    /// empty on current macOS).
+    private static func readMusicTags(url: URL, into result: inout EmbeddedMetadata) {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return }
+        defer { AudioFileClose(file) }
+        var size = UInt32(MemoryLayout<Unmanaged<CFDictionary>?>.size)
+        var info: Unmanaged<CFDictionary>?
+        guard AudioFileGetProperty(file, kAudioFilePropertyInfoDictionary, &size, &info) == noErr,
+              let tags = info?.takeRetainedValue() as? [String: Any] else { return }
+        func tag(_ key: String) -> String { tags[key] as? String ?? "" }
+        result.artist = tag(kAFInfoDictionary_Artist)
+        result.album = tag(kAFInfoDictionary_Album)
+        result.genre = tag(kAFInfoDictionary_Genre)
+        result.year = year(in: tag(kAFInfoDictionary_Year)) ?? year(in: tag(kAFInfoDictionary_RecordedDate))
+        if result.title.isEmpty { result.title = tag(kAFInfoDictionary_Title) }
+        if result.description.isEmpty { result.description = tag(kAFInfoDictionary_Comments) }
+        if result.designer.isEmpty { result.designer = result.artist }
     }
 
     // MARK: - Helpers
@@ -240,6 +297,51 @@ nonisolated enum MetadataReader {
     private static func bigEndian32(_ data: Data, _ start: Int) -> UInt32 {
         let b = data.startIndex + start
         return UInt32(data[b]) << 24 | UInt32(data[b + 1]) << 16 | UInt32(data[b + 2]) << 8 | UInt32(data[b + 3])
+    }
+
+    /// The picture of a FLAC file (its first PICTURE metadata block, the front cover when there are several), which
+    /// AVFoundation does not hand out. Only the header blocks are read.
+    static func flacPicture(url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let magic = try? handle.read(upToCount: 4), magic == Data("fLaC".utf8) else { return nil }
+        var offset: UInt64 = 4
+        var found: Data?
+        for _ in 0..<64 {
+            guard let head = read(handle, at: offset, count: 4), head.count == 4 else { return found }
+            let b = head.startIndex
+            let isLast = head[b] & 0x80 != 0, type = head[b] & 0x7F
+            let length = UInt64(head[b + 1]) << 16 | UInt64(head[b + 2]) << 8 | UInt64(head[b + 3])
+            if type == 6, length < 32_000_000, let block = read(handle, at: offset + 4, count: length),
+               let picture = Self.picture(inFLACBlock: block) {
+                if picture.type == 3 { return picture.data }   // the front cover
+                if found == nil { found = picture.data }
+            }
+            if isLast { break }
+            offset += 4 + length
+        }
+        return found
+    }
+
+    /// A METADATA_BLOCK_PICTURE: type, MIME type, description, size and colours, then the image.
+    private static func picture(inFLACBlock block: Data) -> (type: UInt32, data: Data)? {
+        var position = block.startIndex
+        func number() -> UInt32? {
+            guard position + 4 <= block.endIndex else { return nil }
+            defer { position += 4 }
+            return block[position..<(position + 4)].reduce(0) { $0 << 8 | UInt32($1) }
+        }
+        guard let type = number(), let mimeLength = number() else { return nil }
+        position += Int(mimeLength)
+        guard let descriptionLength = number() else { return nil }
+        position += Int(descriptionLength) + 16   // width, height, depth, colours
+        guard let length = number(), position + Int(length) <= block.endIndex else { return nil }
+        return (type, block[position..<(position + Int(length))])
+    }
+
+    /// The first plausible year in a tag: "2014", "2014-06-02", "(P) 1998".
+    static func year(in text: String) -> Int? {
+        text.split(whereSeparator: { !$0.isNumber }).lazy.compactMap { Int($0) }.first { (1900...2100).contains($0) }
     }
 
     /// Content of the first `<TAG>…</TAG>` in an iXML document.

@@ -7,6 +7,8 @@ import SwiftUI
 struct HealthView: View {
     @Environment(\.library) private var library
     @Environment(\.dismiss) private var dismiss
+    /// Shown as a page of Import, filling it, with no Close button.
+    var embedded = false
 
     private var folders: [(id: Int64, path: String, volume: VolumeKind)] {
         library.rootPaths.sorted { $0.key < $1.key }.map { ($0.key, $0.value, library.volumes[$0.key] ?? .local) }
@@ -105,14 +107,17 @@ struct HealthView: View {
                 .disabled(library.isFindingDuplicates)
             }
 
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+            if !embedded {
+                HStack {
+                    Spacer()
+                    Button("Close") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
             }
         }
         .padding()
-        .frame(width: 620)
+        .frame(width: embedded ? nil : 620)
+        .frame(maxWidth: embedded ? .infinity : nil, maxHeight: embedded ? .infinity : nil, alignment: .topLeading)
     }
 
     private func section(_ title: String, systemImage: String, @ViewBuilder content: () -> some View) -> some View {

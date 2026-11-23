@@ -365,3 +365,19 @@ Restano chiavette ed eventi, da provare con le tue chiavette.
 - **CLAP**: deciso sì, da costruire.
 - Test: 1379 controlli, 0 errori; i file veri (`Gong.Wav`, i due `NaN.wav`) analizzati in sola lettura senza crash.
 
+## CLAP (23/11/2026)
+
+- **Fatto**: Impostazioni ▸ Automatismi ▸ Cerca dal suono (CLAP). *Scarica e attiva* scarica 158 MB (conversione Core ML
+  `FinDIT-Studio/clapkit-coreml` a 8 bit e tokenizer di `laion/clap-htsat-unfused`, versioni fissate), controlla ogni
+  file con la sua impronta SHA-256 e mette il modello al suo posto solo quando tutti i file sono giusti. Poi CLAP
+  ascolta ogni suono una volta, dove l'analisi audio è attiva, come ultimo passo dell'analisi in sottofondo (in pausa
+  con l'analisi); i punti stanno nella tabella `clap_vectors` (schema v24, 516 byte a suono).
+- **Ricerca con le scintille**: conta anche come suonano i suoni (fino a 0,6 in più); **Find Similar** usa CLAP.
+- **Misure** (154 suoni del catalogo con nomi chiari, 20 categorie): il suono più vicino è della stessa categoria nel
+  71 % dei casi con CLAP, 38 % con le misure di prima; circa 20–35 ms a suono su questo Mac; confronto con 100 000 suoni
+  in 5 ms; circa 700 MB di memoria con i due modelli caricati, liberati dopo 5 minuti senza uso.
+- **Provato**: test (spettrogramma contro valori calcolati a parte, tokenizer, formato compatto, finestre, download
+  verificato, catalogo, migrazione); download dell'app da Hugging Face con i file piccoli; il view model vero senza
+  finestra su 40 suoni copiati (analisi, Find Similar, ricerca descrittiva, CLAP spento). **Non provato a mano** nella
+  finestra: la pagina delle impostazioni e il download completo dall'app.
+- In inglese: le frasi in italiano passano da Apple Intelligence; senza, CLAP riceve l'italiano e capisce meno.

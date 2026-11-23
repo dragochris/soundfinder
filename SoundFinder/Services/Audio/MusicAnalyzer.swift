@@ -204,7 +204,7 @@ nonisolated enum MusicAnalyzer {
 
     // MARK: - Reading
 
-    private static func readMono(_ file: AVAudioFile, from start: Int, count: Int) -> [Float] {
+    static func readMono(_ file: AVAudioFile, from start: Int, count: Int) -> [Float] {
         let format = file.processingFormat
         let channels = Int(format.channelCount)
         guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65_536) else { return [] }

@@ -5,9 +5,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The reference for Find Similar: a library sound or a file dropped from Finder.
+/// The last step of a progress reported from another thread, so that only real changes reach the interface.
+private nonisolated final class ProgressStep: @unchecked Sendable {
+    var last = -1
+}
+
 struct SimilarSource {
     let title: String
     let vector: [Float]
+    /// CLAP's point for the reference, when CLAP is on: the list is then ranked by it.
+    var clap: [Float]? = nil
 }
 
 /// The track whose compatible tracks are listed: its key and tempo.
@@ -297,6 +304,17 @@ final class LibraryViewModel {
     @ObservationIgnored private var similarityIndex: SimilarityIndex?
     @ObservationIgnored private var textEmbedder: TextEmbedder?
     @ObservationIgnored private var embeddingIndex: [TextEmbedder.Language: [NaturalLanguageRanker.Document]] = [:]
+    /// CLAP (Clap.swift): the models while in use (released after 5 minutes without), every sound's point (read on a
+    /// background connection when first needed), the points of recent descriptions.
+    @ObservationIgnored private var clapEngine: ClapEngine?
+    @ObservationIgnored private var clapIdle: Task<Void, Never>?
+    @ObservationIgnored private var clapIndex: ClapIndex?
+    @ObservationIgnored private var clapIndexTask: Task<Void, Never>?
+    @ObservationIgnored private var clapQueries: [String: [Float]] = [:]
+    @ObservationIgnored private var clapQueriesPending: Set<String> = []
+    @ObservationIgnored private var clapDownload: Task<Void, Never>?
+    /// 0...1 while CLAP's models are downloading.
+    private(set) var clapDownloadProgress: Double?
 
     init() {
         thesaurus = Bundle.main.url(forResource: "thesaurus", withExtension: "json").flatMap(Thesaurus.init(url:))
@@ -332,6 +350,7 @@ final class LibraryViewModel {
         disabledLibraries = Set(UserDefaults.standard.stringArray(forKey: disabledLibrariesKey) ?? [])
         similarityIndex = nil
         embeddingIndex = [:]
+        clapIndex = nil
         markCatalogChanged()
         refresh()
         updateWatcher()
@@ -965,16 +984,22 @@ final class LibraryViewModel {
 
             var found = output.sounds
             if let source = similarSource, let repository {
-                // Rank the matching sounds by closeness to the reference and keep the best 200.
-                let index: SimilarityIndex
-                if let cached = similarityIndex {
-                    index = cached
+                // Rank the matching sounds by closeness to the reference and keep the best 200: by what they sound
+                // like to CLAP when it has listened, otherwise by the analysis' measures.
+                let scores: [Int64: Int]
+                if let point = source.clap, let clap = clapIndexIfReady() {
+                    scores = clap.scores(point).mapValues { Int((max($0, 0) * 100).rounded()) }
                 } else {
-                    index = SimilarityIndex(entries: try repository.allFeatures())
-                    similarityIndex = index
-                }
-                let scores = Dictionary(index.rank(source.vector).map { ($0.id, $0.score) },
+                    let index: SimilarityIndex
+                    if let cached = similarityIndex {
+                        index = cached
+                    } else {
+                        index = SimilarityIndex(entries: try repository.allFeatures())
+                        similarityIndex = index
+                    }
+                    scores = Dictionary(index.rank(source.vector).map { ($0.id, $0.score) },
                                         uniquingKeysWith: { first, _ in first })
+                }
                 found = found.filter { scores[$0.id] != nil }
                     .sorted { (scores[$0.id] ?? 0) > (scores[$1.id] ?? 0) }
                 found = Array(found.prefix(200))
@@ -1153,10 +1178,15 @@ final class LibraryViewModel {
         let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         let documents = (embeddingIndex[language] ?? []).filter { byID[$0.id] != nil }
+        // what the sounds sound like, for those CLAP has listened to: the description against each of them
+        var heard: [Int64: Float] = [:]
+        if let point = clapQueryPoint(for: interpretedWords?.joined(separator: ", ") ?? query), let index = clapIndexIfReady() {
+            heard = index.scores(point).filter { byID[$0.key] != nil }
+        }
         let ranked = NaturalLanguageRanker.rank(
             query: queryVector, queryWords: NaturalLanguageRanker.significantWords(in: query)
                 + NaturalLanguageRanker.significantWords(in: interpreted ?? ""),
-            documents: documents)
+            documents: documents, heard: heard)
         similarityScores = Dictionary(ranked.map { ($0.id, $0.percent) }, uniquingKeysWith: { first, _ in first })
         setResults(ranked.compactMap { byID[$0.id] })
     }
@@ -1325,16 +1355,17 @@ final class LibraryViewModel {
     func findSimilar(to sound: Sound) async {
         guard let repository else { return }
         var vector = (try? repository.features(for: sound.id)).flatMap { $0 }
-        if vector == nil, sound.missing {
+        let clap = await clapPoint(soundID: sound.id, url: sound.url)
+        if vector == nil, clap == nil, sound.missing {
             errorMessage = String(localized: "“\(sound.fileName)” is missing, so it cannot be analyzed. Relocate it first.")
             return
         }
-        if vector == nil { vector = await AudioFeatures.compute(url: sound.url) }
-        guard let vector else {
+        if vector == nil, clap == nil { vector = await AudioFeatures.compute(url: sound.url) }
+        guard vector != nil || clap != nil else {
             errorMessage = String(localized: "Could not analyze “\(sound.fileName)”.")
             return
         }
-        showSimilar(SimilarSource(title: sound.fileName, vector: vector))
+        showSimilar(SimilarSource(title: sound.fileName, vector: vector ?? [], clap: clap))
     }
 
     /// Same, for an audio file that is not in the library (dropped onto the window).
@@ -1343,11 +1374,13 @@ final class LibraryViewModel {
             errorMessage = String(localized: "“\(url.lastPathComponent)” is not a supported audio file.")
             return
         }
-        guard let vector = await AudioFeatures.compute(url: url) else {
+        let clap = await clapPoint(soundID: nil, url: url)
+        let vector = clap == nil ? await AudioFeatures.compute(url: url) : nil
+        guard vector != nil || clap != nil else {
             errorMessage = String(localized: "Could not analyze “\(url.lastPathComponent)”.")
             return
         }
-        showSimilar(SimilarSource(title: url.lastPathComponent, vector: vector))
+        showSimilar(SimilarSource(title: url.lastPathComponent, vector: vector ?? [], clap: clap))
     }
 
     func clearSimilar() {
@@ -1490,7 +1523,10 @@ final class LibraryViewModel {
             (try? repository.isEnabled(.detectMusic, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
         }.keys)
         guard let pending = try? repository.pendingInstrumentListening(rootIDs: roots, version: InstrumentDetector.version)
-            .filter({ !CloudFiles.isOnlineOnly($0.path) }), !pending.isEmpty else { return }
+            .filter({ !CloudFiles.isOnlineOnly($0.path) }), !pending.isEmpty else {
+            await listenWithClap()
+            return
+        }
         isAnalyzing = true
         defer { isAnalyzing = false }
         let activity = beginActivity(.analysis, title: String(localized: "Listening for instruments"), unit: String(localized: "sounds"), total: pending.count)
@@ -1519,7 +1555,164 @@ final class LibraryViewModel {
         finishActivity(activity, summary: listened < pending.count
             ? String(localized: "Listening paused after \(ListText.count(listened)) of \(ListText.count(pending.count)) samples")
             : String(localized: "Listened to \(ListText.count(listened)) samples: \(ListText.count(proposed)) instruments heard"))
+        if listened == pending.count {
+            isAnalyzing = false
+            await listenWithClap()
+        }
     }
+
+    // MARK: - CLAP
+
+    /// CLAP's point for each sound, in folders where audio analysis is on, once its models are downloaded and it is
+    /// switched on. The last step of the analysis; pausable like it.
+    func listenWithClap() async {
+        guard let repository, !isAnalyzing, let engine = clapEngineInUse() else { return }
+        let roots = Set(rootPaths.filter {
+            (try? repository.isEnabled(.analysis, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
+        }.keys)
+        guard let pending = try? repository.pendingClap(rootIDs: roots).filter({ !CloudFiles.isOnlineOnly($0.path) }),
+              !pending.isEmpty else { return }
+        isAnalyzing = true
+        defer { isAnalyzing = false }
+        do {
+            try await Task.detached(priority: PowerPolicy.priority()) { try engine.prepareAudio() }.value
+        } catch {
+            errorMessage = String(localized: "CLAP could not start: \(error.localizedDescription)")
+            return
+        }
+        let activity = beginActivity(.analysis, title: String(localized: "Listening with CLAP"), unit: String(localized: "sounds"), total: pending.count)
+        var done = 0
+        for start in stride(from: 0, to: pending.count, by: 32) {
+            if isAnalysisPaused || !Prefs.clapActive { break }
+            _ = clapEngineInUse()   // still in use: not released while this runs
+            let batch = Array(pending[start..<min(start + 32, pending.count)])
+            let workers = PowerPolicy.workers()
+            let results = await Task.detached(priority: PowerPolicy.priority()) {
+                var points = [[Float]?](repeating: nil, count: batch.count)
+                let lock = NSLock()
+                PowerPolicy.forEach(batch.count, workers: workers) { index in
+                    let point = engine.vector(forSoundAt: URL(fileURLWithPath: batch[index].path))
+                    lock.lock(); points[index] = point; lock.unlock()
+                }
+                return batch.indices.map { (id: batch[$0].id, modified: batch[$0].modified, vector: points[$0]) }
+            }.value
+            perform { try repository.saveClap(results) }
+            done += batch.count
+            advanceActivity(activity, done: done)
+            clapIndex = nil
+        }
+        finishActivity(activity, summary: done < pending.count
+            ? String(localized: "CLAP paused after \(ListText.count(done)) of \(ListText.count(pending.count)) sounds")
+            : String(localized: "CLAP listened to \(ListText.count(done)) sounds"))
+    }
+
+    /// The models, loaded on first use; released after 5 minutes without any, to give their memory back.
+    private func clapEngineInUse() -> ClapEngine? {
+        guard Prefs.clapActive else { return nil }
+        let engine = clapEngine ?? ClapEngine()
+        clapEngine = engine
+        clapIdle?.cancel()
+        clapIdle = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(300))
+            guard !Task.isCancelled else { return }
+            self?.clapEngine = nil
+        }
+        return engine
+    }
+
+    /// Every sound's point, read on a background connection the first time it is needed; nil until it is there (the
+    /// list is refreshed then).
+    private func clapIndexIfReady() -> ClapIndex? {
+        if let clapIndex { return clapIndex }
+        guard Prefs.clapActive, clapIndexTask == nil, let url = catalogueURL else { return nil }
+        clapIndexTask = Task { [weak self] in
+            let index = await Task.detached(priority: .userInitiated) { () -> ClapIndex? in
+                guard let db = try? DatabaseManager(url: url), let entries = try? SoundRepository(db: db).clapEntries() else { return nil }
+                return ClapIndex(entries: entries)
+            }.value
+            guard let self else { return }
+            self.clapIndexTask = nil
+            guard let index, self.catalogueURL == url else { return }
+            self.clapIndex = index
+            self.refresh()
+        }
+        return nil
+    }
+
+    /// CLAP's point for a description (in English: Apple Intelligence's words when it has them), made in the
+    /// background the first time; the list is refreshed when it is ready.
+    private func clapQueryPoint(for text: String) -> [Float]? {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Prefs.clapActive, !key.isEmpty else { return nil }
+        if let point = clapQueries[key] { return point }
+        guard !clapQueriesPending.contains(key), let engine = clapEngineInUse() else { return nil }
+        clapQueriesPending.insert(key)
+        Task { [weak self] in
+            let point = await Task.detached(priority: .userInitiated) { (try? engine.vector(forText: key)) ?? nil }.value
+            guard let self else { return }
+            self.clapQueriesPending.remove(key)
+            guard let point else { return }
+            if self.clapQueries.count > 50 { self.clapQueries.removeAll() }
+            self.clapQueries[key] = point
+            self.refresh()
+        }
+        return nil
+    }
+
+    /// CLAP's point for a sound: the stored one, or made now (a few seconds the first time, while the model loads).
+    private func clapPoint(soundID: Int64?, url: URL) async -> [Float]? {
+        guard Prefs.clapActive else { return nil }
+        if let soundID, let stored = (try? repository?.clapVector(for: soundID)) ?? nil { return stored }
+        guard FileManager.default.fileExists(atPath: url.path), let engine = clapEngineInUse() else { return nil }
+        return await Task.detached(priority: .userInitiated) { engine.vector(forSoundAt: url) }.value
+    }
+
+    /// Downloads CLAP's models (only when asked), switches it on and starts listening.
+    func downloadClap() {
+        guard clapDownload == nil else { return }
+        clapDownloadProgress = 0
+        let step = ProgressStep()
+        clapDownload = Task { [weak self] in
+            do {
+                try await Clap.install { value in
+                    let half = Int(value * 200)
+                    guard half != step.last else { return }
+                    step.last = half
+                    Task { @MainActor in self?.clapDownloadProgress = value }
+                }
+                guard let self else { return }
+                self.clapDownload = nil
+                self.clapDownloadProgress = nil
+                UserDefaults.standard.set(true, forKey: Prefs.clapEnabled)
+                self.record("clap", "Downloaded CLAP's models")
+                await self.analyzePending()
+            } catch {
+                guard let self else { return }
+                self.clapDownload = nil
+                self.clapDownloadProgress = nil
+                if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                    self.errorMessage = String(localized: "CLAP could not be downloaded: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    func cancelClapDownload() {
+        clapDownload?.cancel()
+    }
+
+    /// Switches CLAP off and deletes its models; the points already made stay, for when it comes back.
+    func removeClap() {
+        UserDefaults.standard.set(false, forKey: Prefs.clapEnabled)
+        clapEngine = nil
+        clapIndex = nil
+        clapQueries = [:]
+        Clap.remove()
+        refresh()
+    }
+
+    /// How many sounds CLAP has listened to.
+    func clapHeardCount() -> Int { (try? repository?.clapCount()) ?? 0 }
 
     /// Full analysis: listens to the sounds whose type is still open and proposes Music where it hears music.
     /// Only in folders where listening is on and that are connected; it can be paused like the analysis.

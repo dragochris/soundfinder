@@ -3,8 +3,8 @@ import Foundation
 /// Where SoundFinder keeps its files, and the one-time carry-over from the names the app had
 /// before it was called SoundFinder (the library folder was "SFXLibrary", the bundle "Untitled Project").
 enum AppPaths {
-    static let folderName = "SoundFinder"
-    private static let legacyFolderName = "SFXLibrary"
+    nonisolated static let folderName = "SoundFinder"
+    private nonisolated static let legacyFolderName = "SFXLibrary"
     private static let legacyDefaultsDomain = "devplaceholder.VQXMX0ST.Untitled-Project"
 
     /// `~/Library/Application Support/SoundFinder/library.sqlite`. An existing library in the old
@@ -44,7 +44,7 @@ enum AppPaths {
     }
 
     /// The default catalogue (the one that lives in Application Support).
-    static func databaseURL() throws -> URL {
+    nonisolated static func databaseURL() throws -> URL {
         // Development and tests: SOUNDFINDER_DATA_DIR points the app at a throw-away library.
         if let override = ProcessInfo.processInfo.environment["SOUNDFINDER_DATA_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent("library.sqlite")

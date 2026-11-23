@@ -59,7 +59,7 @@ struct GuideView: View {
                         "Nothing touches your files until Print, and Print does only what you tick: kept regions become new files, and edits and discarded recordings go to the files or the Trash only if you ask."]
             case .search:
                 return ["Type words to search names, folders, tags and metadata. A minus excludes a word: rain -thunder. library: limits the search to one library.",
-                        "Find Similar looks for sounds that sound alike; drop an audio file on the list to search with it. Natural-language search, in the search field, finds sounds by meaning.",
+                        "Find Similar looks for sounds that sound alike; drop an audio file on the list to search with it. Natural-language search, in the search field, finds sounds by meaning. With CLAP (Settings ▸ Automation) both also go by what the sounds sound like.",
                         "Lists hold sounds you put in by hand; a smart list adds every sound that passes its rules."]
             case .list:
                 return ["Click a column's title to sort by it, and right-click the titles to choose the columns. Music keeps its own columns.",

@@ -143,8 +143,18 @@ nonisolated enum NaturalLanguageRanker {
             .filter { $0.count >= 3 && !stopWords.contains($0) }
     }
 
-    static func rank(query: [Float], queryWords: [String], documents: [Document], limit: Int = 200) -> [Match] {
-        var scored: [(id: Int64, score: Float)] = []
+    /// What a sound sounds like counts this much at most, on top of its words (CLAP, when it has listened).
+    static let heardWeight: Float = 0.6
+    /// CLAP's cosine between a description and a sound: about 0.3 when the description fits, rarely over 0.23 when
+    /// it does not (measured on 154 named sounds of the library). Below the floor it adds nothing; at floor + range,
+    /// all of `heardWeight`.
+    static let heardFloor: Float = 0.2
+    static let heardRange: Float = 0.4
+
+    /// `heard`: for the sounds CLAP has listened to, how close the description is to what each sounds like (cosine).
+    static func rank(query: [Float], queryWords: [String], documents: [Document], heard: [Int64: Float] = [:],
+                     limit: Int = 200) -> [Match] {
+        var scored: [Int64: Float] = [:]
         for document in documents {
             let similarity = TextEmbedder.similarity(query, document.vector)
             var fraction: Float = 0
@@ -153,11 +163,16 @@ nonisolated enum NaturalLanguageRanker {
                 fraction = Float(matched) / Float(queryWords.count)
             }
             guard similarity >= minimumSimilarity || fraction > 0 else { continue }
-            scored.append((document.id, similarity + wordBonus * fraction))
+            scored[document.id] = similarity + wordBonus * fraction
         }
-        return scored
-            .sorted { $0.score > $1.score }
-            .prefix(limit)
-            .map { Match(id: $0.id, percent: Int((min($0.score, 1) * 100).rounded())) }
+        for (id, cosine) in heard {
+            let part = min(max((cosine - heardFloor) / heardRange, 0), 1)
+            guard part > 0 else { continue }
+            scored[id, default: 0] += heardWeight * part
+        }
+        let ordered = scored.sorted { (a: (key: Int64, value: Float), b: (key: Int64, value: Float)) -> Bool in
+            a.value != b.value ? a.value > b.value : a.key < b.key
+        }
+        return ordered.prefix(limit).map { Match(id: $0.key, percent: Int((min($0.value, 1) * 100).rounded())) }
     }
 }

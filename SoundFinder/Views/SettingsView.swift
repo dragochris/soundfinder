@@ -25,6 +25,57 @@ struct SettingsView: View {
     }
 }
 
+/// CLAP: its models are downloaded only when asked (about 158 MB), then it listens to every sound where audio analysis
+/// is on, and finds sounds from a description (the sparkles button) and in Find Similar.
+private struct ClapSettings: View {
+    @Environment(\.library) private var library
+    @AppStorage(Prefs.clapEnabled) private var enabled = false
+    @State private var installed = Clap.isInstalled()
+    @State private var heard = 0
+
+    var body: some View {
+        Group {
+            if let progress = library.clapDownloadProgress {
+                HStack {
+                    ProgressView(value: progress) {
+                        Text("Downloading CLAP… \(Int(progress * 100)) %")
+                    }
+                    Button("Cancel") { library.cancelClapDownload() }
+                }
+            } else if installed {
+                Toggle("Listen with CLAP", isOn: $enabled)
+                LabeledContent("Sounds heard", value: ListText.count(heard))
+                HStack {
+                    Spacer()
+                    Button("Remove the Model") {
+                        library.removeClap()
+                        installed = false
+                    }
+                }
+            } else {
+                HStack {
+                    Text("Not downloaded.")
+                    Spacer()
+                    Button("Download and Turn On (\(ByteCountFormatter.string(fromByteCount: Clap.totalSize, countStyle: .file)))") {
+                        library.downloadClap()
+                    }
+                }
+            }
+            Text("CLAP hears each sound once, where audio analysis is on, and then finds sounds from a description (sparkles button, in English or through Apple Intelligence) and in Find Similar. The model comes from Hugging Face only when you ask; after that everything runs on this Mac. LAION CLAP (Apache 2.0), Core ML conversion by FinDIT-Studio (CC BY 4.0).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .onAppear { heard = library.clapHeardCount() }
+        .onChange(of: library.clapDownloadProgress == nil) {
+            installed = Clap.isInstalled()
+            heard = library.clapHeardCount()
+        }
+        .onChange(of: enabled) {
+            if enabled { Task { await library.analyzePending() } }
+        }
+    }
+}
+
 /// How much of the Mac the heavy work may use, chosen by hand or following the Mac's state.
 private struct PerformanceSettings: View {
     @AppStorage(Prefs.powerMode) private var mode = PowerMode.automatic.rawValue
@@ -191,6 +242,9 @@ private struct AutomationSettings: View {
                             .help(Text(root.path))
                     }
                 }
+            }
+            Section("Search by sound (CLAP)") {
+                ClapSettings()
             }
             Section("UCS categories") {
                 HStack {

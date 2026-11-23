@@ -90,6 +90,8 @@ nonisolated enum Prefs {
     /// Review: proposals at least this sure are confirmed in one go.
     static let reviewThreshold = "reviewThreshold"
     static let currentCatalogue = "currentCatalogue"
+    /// CLAP (Clap.swift) listens to the sounds; it only does with its models downloaded.
+    static let clapEnabled = "clapEnabled"
     static let recentCatalogues = "recentCatalogues"
 
     /// The app-wide switch of an automation (a scanned folder can still decide otherwise).
@@ -163,5 +165,10 @@ nonisolated enum Prefs {
 
     static var naturalLanguageEnabled: Bool {
         UserDefaults.standard.bool(forKey: naturalLanguage)
+    }
+
+    /// CLAP is switched on and its models are on this Mac.
+    static var clapActive: Bool {
+        UserDefaults.standard.bool(forKey: clapEnabled) && Clap.isInstalled()
     }
 }

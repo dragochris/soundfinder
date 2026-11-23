@@ -59,7 +59,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     // MARK: - Schema
 
     /// Version that schema.sql creates. Bump it together with a new entry in `migrations`.
-    static let currentVersion = 23
+    static let currentVersion = 24
 
     /// `migrations[n]` upgrades a database from version n to n + 1.
     private static let migrations: [Int: (DatabaseManager) throws -> Void] = [
@@ -482,6 +482,17 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                 keep      INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
+            """)
+        },
+        // v23 -> v24: CLAP's point for each sound (search by what it sounds like).
+        23: { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS clap_vectors (
+                sound_id    INTEGER PRIMARY KEY REFERENCES sounds(id) ON DELETE CASCADE,
+                version     INTEGER NOT NULL,
+                file_mtime  REAL    NOT NULL,
+                vector      BLOB
+            );
             """)
         },
         // v22 -> v23: Studio's instrument (decided, proposed, heard), Cinema's scene and take (searchable: the index is

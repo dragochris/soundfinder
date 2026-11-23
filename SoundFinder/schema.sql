@@ -205,6 +205,16 @@ CREATE TABLE IF NOT EXISTS sound_features (
     vector      BLOB    NOT NULL
 );
 
+-- CLAP's point for each sound (Clap.swift): what it sounds like, comparable with a description's point. 512 values as
+-- 8-bit steps after a 4-byte scale; NULL when the file could not be read (not retried until it changes). A row older
+-- than Clap.version or the file is made again.
+CREATE TABLE IF NOT EXISTS clap_vectors (
+    sound_id    INTEGER PRIMARY KEY REFERENCES sounds(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    file_mtime  REAL    NOT NULL,
+    vector      BLOB
+);
+
 -- Loudness and level of the whole file (LoudnessMeter.swift) and its spectral centroid. NULL loudness
 -- means silence (nothing above the -70 LUFS gate); `failed` = the file could not be read, not retried
 -- until it changes. A row older than LoudnessAnalyzer.version or the file is recomputed.
@@ -365,4 +375,4 @@ CREATE TABLE IF NOT EXISTS regions (
 );
 CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
 
-PRAGMA user_version = 23;
+PRAGMA user_version = 24;

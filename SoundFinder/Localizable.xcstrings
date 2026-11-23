@@ -2107,6 +2107,56 @@
         }
       }
     },
+    "CLAP could not be downloaded: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile scaricare CLAP: %@"
+          }
+        }
+      }
+    },
+    "CLAP could not start: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CLAP non è partito: %@"
+          }
+        }
+      }
+    },
+    "CLAP hears each sound once, where audio analysis is on, and then finds sounds from a description (sparkles button, in English or through Apple Intelligence) and in Find Similar. The model comes from Hugging Face only when you ask; after that everything runs on this Mac. LAION CLAP (Apache 2.0), Core ML conversion by FinDIT-Studio (CC BY 4.0)." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CLAP ascolta ogni suono una volta, dove l'analisi audio è attiva, e poi trova i suoni da una descrizione (pulsante con le scintille, in inglese o tramite Apple Intelligence) e in Find Similar. Il modello arriva da Hugging Face solo quando lo chiedi; dopo, tutto avviene su questo Mac. LAION CLAP (Apache 2.0), conversione Core ML di FinDIT-Studio (CC BY 4.0)."
+          }
+        }
+      }
+    },
+    "CLAP listened to %@ sounds" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CLAP ha ascoltato %@ suoni"
+          }
+        }
+      }
+    },
+    "CLAP paused after %@ of %@ sounds" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CLAP in pausa dopo %1$@ suoni su %2$@"
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "it" : {
@@ -3107,6 +3157,16 @@
         }
       }
     },
+    "Download and Turn On (%@)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarica e attiva (%@)"
+          }
+        }
+      }
+    },
     "Download into your library" : {
       "localizations" : {
         "it" : {
@@ -3143,6 +3203,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Download di %@…"
+          }
+        }
+      }
+    },
+    "Downloading CLAP… %lld %%" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scaricamento di CLAP… %lld %%"
           }
         }
       }
@@ -3763,12 +3833,12 @@
         }
       }
     },
-    "Find Similar looks for sounds that sound alike; drop an audio file on the list to search with it. Natural-language search, in the search field, finds sounds by meaning." : {
+    "Find Similar looks for sounds that sound alike; drop an audio file on the list to search with it. Natural-language search, in the search field, finds sounds by meaning. With CLAP (Settings ▸ Automation) both also go by what the sounds sound like." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Find Similar cerca i suoni simili; trascina un file audio sulla lista per cercare a partire da quello. La ricerca in linguaggio naturale, nel campo di ricerca, trova i suoni per significato."
+            "value" : "Find Similar cerca i suoni simili; trascina un file audio sulla lista per cercare a partire da quello. La ricerca in linguaggio naturale, nel campo di ricerca, trova i suoni per significato. Con CLAP (Impostazioni ▸ Automatismi) entrambe tengono conto anche di come suonano i suoni."
           }
         }
       }
@@ -5109,6 +5179,16 @@
         }
       }
     },
+    "Listen with CLAP" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ascolta con CLAP"
+          }
+        }
+      }
+    },
     "Listened to %@ samples: %@ instruments heard" : {
       "localizations" : {
         "it" : {
@@ -5165,6 +5245,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ascolto in pausa dopo %1$@ di %2$@ suoni"
+          }
+        }
+      }
+    },
+    "Listening with CLAP" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ascolto con CLAP"
           }
         }
       }
@@ -6385,6 +6475,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Non collegato"
+          }
+        }
+      }
+    },
+    "Not downloaded." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non scaricato."
           }
         }
       }
@@ -7765,6 +7865,16 @@
         }
       }
     },
+    "Remove the Model" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi il modello"
+          }
+        }
+      }
+    },
     "Remove the shortcut of %@" : {
       "localizations" : {
         "it" : {
@@ -8383,6 +8493,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cerca in una cartella…"
+          }
+        }
+      }
+    },
+    "Search by sound (CLAP)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca dal suono (CLAP)"
           }
         }
       }
@@ -9079,6 +9199,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Suoni aggiunti negli ultimi sette giorni, in tutte le stanze"
+          }
+        }
+      }
+    },
+    "Sounds heard" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suoni ascoltati"
           }
         }
       }
@@ -9823,6 +9953,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il codice che mostra Freesound, se non viene preso da solo"
+          }
+        }
+      }
+    },
+    "The downloaded file “%@” is not the expected one, so it was thrown away." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il file scaricato “%@” non è quello previsto, quindi è stato scartato."
           }
         }
       }

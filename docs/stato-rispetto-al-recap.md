@@ -338,3 +338,30 @@ scelta.
 
 Restano chiavette ed eventi, da provare con le tue chiavette.
 
+## Fasi 3 e 4 delle stanze (16/11/2026)
+
+- **Studio**: strumento (18 voci) proposto dai nomi, italiano e inglese, e con l'analisi Full dall'ascolto
+  (classificatore di Apple); in Review e a mano. Loop o one-shot, pack, browser, colonne Instrument e Pack; tonalità
+  del progetto (i campioni si ascoltano trasposti, il file non cambia). Schema v23.
+- **Cinema**: scena e take da iXML e dalla descrizione BWF; colonne, ricerca, regole.
+- **Apple Intelligence** (disponibile su questo Mac): ricerca in linguaggio naturale con parole capite dal modello;
+  "New Smart List from a Sentence…" con le regole controllate e mostrate nell'editor prima di salvare.
+- **Non fatto: CLAP** (cerca dal suono): serve scaricare un modello di circa 150 MB; da decidere.
+- Trovato e corretto durante la prova: "SD_" (sigla di un produttore) faceva diventare rullanti 5 224 campioni; le
+  colonne nuove comparivano in una disposizione salvata prima che esistessero (e la prova le aveva salvate nelle tue
+  preferenze: tolte, le tue preferenze sono come prima).
+- Test: 1340 controlli, 0 errori. Controllo senza finestra: blocchi del main thread più lunghi di circa 20–40 ms
+  rispetto al commit precedente (8–10 %, ogni suono porta qualche campo in più); con il carico di oggi tre misure
+  superano di poco i 400 ms, anche il commit precedente è vicino al limite. Da guardare nel lavoro sulle prestazioni.
+
+## Crash del 23/11/2026 e risposte
+
+- **Crash dell'analisi musicale corretto**: un file a 8 kHz (`Gong.Wav`) fermava l'app, perché l'impronta per i
+  duplicati cercava bande oltre la frequenza massima del file; ora quelle bande sono silenzio.
+- **Campioni non validi** (NaN, infiniti o enormi, come nei due file "NaN.wav"): fermavano la stessa analisi se il file
+  era di tipo Music, e la media NaN non si poteva salvare. Ora contano come silenzio.
+- **Report di crash**: l'app proponeva anche quelli dei test (`SoundFinderTests-…`); ora solo i propri.
+- **Termini d'uso**: legge italiana. Il testo va ancora fatto rivedere.
+- **CLAP**: deciso sì, da costruire.
+- Test: 1379 controlli, 0 errori; i file veri (`Gong.Wav`, i due `NaN.wav`) analizzati in sola lettura senza crash.
+

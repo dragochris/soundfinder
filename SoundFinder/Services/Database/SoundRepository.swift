@@ -134,8 +134,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
             INSERT INTO sounds(root_id, path, file_name, format, duration, sample_rate,
                                channels, bit_depth, file_size, file_mtime, added_at, library, folders,
                                title, description, designer, keywords, meta_version,
-                               volume_id, file_id, fingerprint, artist, album, genre, loop_hint, year, missing)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                               volume_id, file_id, fingerprint, artist, album, genre, loop_hint, year, scene, take, missing)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT(path) DO UPDATE SET
                 file_name = excluded.file_name, format = excluded.format,
                 duration = excluded.duration, sample_rate = excluded.sample_rate,
@@ -152,7 +152,9 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 volume_id = excluded.volume_id, file_id = excluded.file_id,
                 fingerprint = excluded.fingerprint, artist = excluded.artist, album = excluded.album,
                 genre = excluded.genre, loop_hint = excluded.loop_hint, year = excluded.year,
-                music_role_guess = '',   -- the file changed: the proposal is worked out again
+                scene = excluded.scene, take = excluded.take,
+                music_role_guess = '',   -- the file changed: the proposals are worked out again
+                instrument_guess = '', instrument_heard = 0,
                 missing = 0
             """,
             [.int(rootID), .text(file.path), .text(file.fileName), .text(file.format),
@@ -167,7 +169,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
              .int(Int64(file.onlineOnly ? 0 : MetadataReader.version)),   // read again once it is on the Mac
              .text(file.identity.volumeID), .int(file.identity.fileID), .text(file.identity.fingerprint),
              .text(file.metadata.artist), .text(file.metadata.album), .text(file.metadata.genre),
-             .int(Int64(file.metadata.loopHint.rawValue)), file.metadata.year.map { SQLValue.int(Int64($0)) } ?? .null])
+             .int(Int64(file.metadata.loopHint.rawValue)), file.metadata.year.map { SQLValue.int(Int64($0)) } ?? .null,
+             .text(file.metadata.scene), .text(file.metadata.take)])
     }
 
     /// Pairs files found at new paths with stored sounds that are gone and have the same content.
@@ -277,7 +280,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 designer = CASE WHEN metadata_edited = 1 THEN designer ELSE ? END,
                 keywords = CASE WHEN metadata_edited = 1 THEN keywords ELSE ? END,
                 meta_version = ?, volume_id = ?, file_id = ?, fingerprint = ?,
-                artist = ?, album = ?, genre = ?, loop_hint = ?, year = ?, music_role_guess = '', missing = 0
+                artist = ?, album = ?, genre = ?, loop_hint = ?, year = ?, scene = ?, take = ?, music_role_guess = '',
+                instrument_guess = '', instrument_heard = 0, missing = 0
             WHERE id = ?
             """,
             [.int(rootID), .text(file.path), .text(file.fileName), .text(file.format),
@@ -293,6 +297,7 @@ nonisolated final class SoundRepository: @unchecked Sendable {
              .text(file.identity.volumeID), .int(file.identity.fileID), .text(file.identity.fingerprint),
              .text(file.metadata.artist), .text(file.metadata.album), .text(file.metadata.genre),
              .int(Int64(file.metadata.loopHint.rawValue)), file.metadata.year.map { SQLValue.int(Int64($0)) } ?? .null,
+             .text(file.metadata.scene), .text(file.metadata.take),
              .int(soundID)])
     }
 
@@ -406,7 +411,7 @@ nonisolated final class SoundRepository: @unchecked Sendable {
         if let match {
             from = "sounds_fts JOIN sounds s ON s.id = sounds_fts.rowid"
             // name and title count most, then the artist; the recording fields least
-            order = "bm25(sounds_fts, 10.0, 3.0, 1.0, 10.0, 4.0, 2.0, 5.0, 1.5, 1.0, 1.5, 1.5, 1.0, 6.0, 4.0, 2.0)"
+            order = "bm25(sounds_fts, 10.0, 3.0, 1.0, 10.0, 4.0, 2.0, 5.0, 1.5, 1.0, 1.5, 1.5, 1.0, 6.0, 4.0, 2.0, 3.0, 2.0)"
             conditions.append("sounds_fts MATCH ?")
             params.append(.text(match))
         } else {
@@ -523,7 +528,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                    a.true_peak, a.rms, a.centroid, a.layout, s.fingerprint, s.kind_inherited, s.kind_review,
                    m.sound_id IS NOT NULL AND m.failed = 0, m.bpm, m.bpm_confidence, m.bpm_from_name, m.musical_key,
                    m.key_confidence, m.key_from_name, m.cutoff, m.clipping, m.dc_offset, m.lead_silence, m.tail_silence,
-                   o.bpm, o.musical_key, u.count, u.last_used, s.artist, s.album, s.genre, s.year
+                   o.bpm, o.musical_key, u.count, u.last_used, s.artist, s.album, s.genre, s.year,
+                   s.scene, s.take, COALESCE(NULLIF(s.instrument, ''), s.instrument_guess), s.instrument != '', s.loop_hint
             FROM \(from) LEFT JOIN sound_analysis a ON a.sound_id = s.id
             LEFT JOIN music_analysis m ON m.sound_id = s.id
             LEFT JOIN music_overrides o ON o.sound_id = s.id
@@ -621,7 +627,9 @@ nonisolated final class SoundRepository: @unchecked Sendable {
             fingerprint: row.text(41),
             music: musicInfo(row),
             uses: row.isNull(58) ? 0 : Int(row.int(58)), lastUsed: date(row, 59),
-            artist: row.text(60), album: row.text(61), genre: row.text(62), year: row.isNull(63) ? nil : Int(row.int(63)))
+            artist: row.text(60), album: row.text(61), genre: row.text(62), year: row.isNull(63) ? nil : Int(row.int(63)),
+            scene: row.text(64), take: row.text(65), instrument: Instrument(rawValue: row.text(66)),
+            instrumentDecided: row.int(67) != 0, loopHint: MusicRole.LoopHint(rawValue: Int(row.int(68))) ?? .none)
     }
 
     /// The music analysis with what was set by hand on top; nil when there is neither.

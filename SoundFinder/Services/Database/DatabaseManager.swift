@@ -59,7 +59,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     // MARK: - Schema
 
     /// Version that schema.sql creates. Bump it together with a new entry in `migrations`.
-    static let currentVersion = 22
+    static let currentVersion = 23
 
     /// `migrations[n]` upgrades a database from version n to n + 1.
     private static let migrations: [Int: (DatabaseManager) throws -> Void] = [
@@ -482,6 +482,63 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                 keep      INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
+            """)
+        },
+        // v22 -> v23: Studio's instrument (decided, proposed, heard), Cinema's scene and take (searchable: the index is
+        // rebuilt). Scene and take are read from the file, so MetadataReader.version went up.
+        22: { db in
+            try db.execute("""
+            ALTER TABLE sounds ADD COLUMN instrument TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN instrument_guess TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN instrument_heard INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE sounds ADD COLUMN scene TEXT NOT NULL DEFAULT '';
+            ALTER TABLE sounds ADD COLUMN take TEXT NOT NULL DEFAULT '';
+            DROP TRIGGER IF EXISTS sounds_ai;
+            DROP TRIGGER IF EXISTS sounds_ad;
+            DROP TRIGGER IF EXISTS sounds_au;
+            DROP TABLE IF EXISTS sounds_vocab;
+            DROP TABLE IF EXISTS sounds_fts;
+            CREATE VIRTUAL TABLE IF NOT EXISTS sounds_fts USING fts5(
+                file_name,
+                folders,
+                library,
+                title,
+                description,
+                designer,
+                keywords,
+                source,
+                licence,
+                microphone,
+                location,
+                gear,
+                artist,
+                album,
+                genre,
+                scene,
+                take,
+                content='sounds',
+                content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS sounds_ai AFTER INSERT ON sounds BEGIN
+                INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+                VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre, new.scene, new.take);
+            END;
+            CREATE TRIGGER IF NOT EXISTS sounds_ad AFTER DELETE ON sounds BEGIN
+                INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+                VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre, old.scene, old.take);
+            END;
+            CREATE TRIGGER IF NOT EXISTS sounds_au
+            AFTER UPDATE OF file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take ON sounds BEGIN
+                INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+                VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre, old.scene, old.take);
+                INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+                VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre, new.scene, new.take);
+            END;
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS sounds_vocab USING fts5vocab(sounds_fts, 'row');
+            INSERT INTO sounds_fts(sounds_fts) VALUES('rebuild');
             """)
         },
         // v21 -> v22: Club's collection. The release year, and artist, album and genre in the search index (rebuilt).

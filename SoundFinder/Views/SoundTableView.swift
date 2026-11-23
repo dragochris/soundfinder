@@ -165,6 +165,19 @@ struct SoundActionMenuItems: View {
                 Button("As Proposed") { library.setMusicRole(nil, for: sounds) }
                     .help(Text("Takes the decision back: SoundFinder's proposal places the sound again"))
             }
+            Menu("Instrument") {
+                ForEach(Instrument.allCases) { instrument in
+                    Button {
+                        library.setInstrument(instrument, for: sounds)
+                    } label: {
+                        if sounds.allSatisfy({ $0.instrument == instrument && $0.instrumentDecided }) { Image(systemName: "checkmark") }
+                        Text(instrument.title)
+                    }
+                }
+                Divider()
+                Button("As Proposed") { library.setInstrument(nil, for: sounds) }
+                    .help(Text("Takes the decision back: SoundFinder's proposal is used again"))
+            }
         }
         let available = library.availableURLs(sounds)
         if !library.dawApps.isEmpty, !available.isEmpty {

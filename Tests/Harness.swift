@@ -86,6 +86,7 @@ struct Context {
     let schemaV19: URL
     let schemaV20: URL
     let schemaV21: URL
+    let schemaV22: URL
 }
 
 typealias TestCase = (String, (Context) async throws -> Void)

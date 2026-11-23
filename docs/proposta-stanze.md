@@ -184,8 +184,10 @@ Le stanze si condividono insieme alla libreria condivisa, così (deciso, 10/11/2
    album, genere, anno; colonne, ricerca, regole), browser, brani compatibili (±6 %, metà e doppio), M3U e XML per
    Rekordbox, copertina nel player. Camelot c'era già. **Restano** chiavette ed eventi, da provare con le tue
    chiavette.
-3. **Studio:** strumento, loop / one-shot, pack, tonalità del progetto.
-4. **Cinema e AI:** scena e take; Apple Intelligence; CLAP opzionale.
+3. **Studio:** strumento, loop / one-shot, pack, tonalità del progetto. **Fatta il 16/11/2026** (strumento dai nomi e,
+   con l'analisi Full, dall'ascolto con il classificatore di Apple; browser Strumento → Loop o one-shot → Pack).
+4. **Cinema e AI:** scena e take; Apple Intelligence; CLAP opzionale. **Fatta il 16/11/2026, tranne CLAP**: scena e take
+   da iXML/BWF; Apple Intelligence per la ricerca in linguaggio naturale e per le liste smart da una frase.
 
 La scrittura diretta dei database DJ sulle chiavette e il NAS (in sospeso) restano fuori.
 

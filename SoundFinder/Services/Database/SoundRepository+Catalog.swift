@@ -105,6 +105,8 @@ nonisolated extension SoundRepository {
                 case .role:
                     // only for Music, and never over the user's decision
                     alreadyThere = "(SELECT kind != 'music' OR music_role != '' FROM sounds WHERE id = ?1)"
+                case .instrument:
+                    alreadyThere = "(SELECT kind != 'music' OR instrument != '' FROM sounds WHERE id = ?1)"
                 }
                 try db.run(
                     """
@@ -232,6 +234,21 @@ nonisolated extension SoundRepository {
                 }
                 inverses.append(.setRoles(previous))
             }
+            // an instrument accepted is decided; one said no to stops placing the sound
+            let instruments = rows.filter { $0.field == .instrument }
+            if !instruments.isEmpty {
+                var previous: [Int64: String] = [:]
+                for row in instruments {
+                    previous[row.soundID] = try instrumentState(of: row.soundID)
+                    if accept {
+                        try db.run("UPDATE sounds SET instrument = ? WHERE id = ?", [.text(row.value), .int(row.soundID)])
+                    } else {
+                        try db.run("UPDATE sounds SET instrument_guess = '' WHERE id = ? AND instrument_guess = ?",
+                                   [.int(row.soundID), .text(row.value)])
+                    }
+                }
+                inverses.append(.setInstruments(previous))
+            }
             guard accept else { return }
 
             let grouped = Dictionary(grouping: rows) { "\($0.field.rawValue)|\($0.value)" }
@@ -278,7 +295,7 @@ nonisolated extension SoundRepository {
                         if (try db.query("SELECT changes()") { $0.int(0) }.first ?? 0) > 0 { added.append(id) }
                     }
                     inverses.append(.unassignCategory(code: value, soundIDs: added))
-                case .role:
+                case .role, .instrument:
                     break   // done above
                 }
             }
@@ -316,6 +333,8 @@ nonisolated extension SoundRepository {
             try applyFolderKinds(rootIDs: rootIDs(of: Array(kinds.keys)))
         case .setRoles(let roles):
             for (id, role) in roles { try writeRole(role, soundID: id) }
+        case .setInstruments(let states):
+            for (id, state) in states { try writeInstrumentState(state, soundID: id) }
         case .unassignCategory(let code, let soundIDs):
             for id in soundIDs {
                 try db.run(

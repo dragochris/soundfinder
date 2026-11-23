@@ -212,6 +212,7 @@ nonisolated extension SoundRepository {
                 return (sql, formats.map(SQLValue.text))
             case .channels: column = "IFNULL(s.channels, 0)"; value = .int(Int64(rule.value) ?? 0)
             case .kind: column = "s.kind"
+            case .instrument: column = "COALESCE(NULLIF(s.instrument, ''), s.instrument_guess)"
             case .label: column = "s.label"; value = .int(Int64(rule.value) ?? 0)
             case .musicalKey:
                 column = "COALESCE((SELECT musical_key FROM music_overrides WHERE sound_id = s.id), (SELECT musical_key FROM music_analysis WHERE sound_id = s.id))"
@@ -271,6 +272,8 @@ nonisolated extension SoundRepository {
         case .artist: return "s.artist"
         case .album: return "s.album"
         case .genre: return "s.genre"
+        case .scene: return "s.scene"
+        case .take: return "s.take"
         default: return nil
         }
     }

@@ -54,6 +54,19 @@ nonisolated struct Sound: Identifiable, Hashable, Sendable {
     var album = ""
     var genre = ""
     var year: Int?
+    /// Cinema: scene and take of a recording from the set.
+    var scene = ""
+    var take = ""
+    /// Studio: what plays in it, decided or proposed (`instrumentDecided` tells which).
+    var instrument: Instrument?
+    var instrumentDecided = false
+    /// What the file says about looping.
+    var loopHint = MusicRole.LoopHint.none
+
+    /// Studio: a loop or a one-shot (nil when nothing says).
+    var shape: SampleShape? { SampleShape.of(loopHint: loopHint, fileName: fileName, folders: folders, duration: duration) }
+    /// Studio: the sample pack it comes from.
+    var pack: String { Pack.name(folders: folders, library: library) }
 
     var url: URL { URL(fileURLWithPath: path) }
     /// The title when one is set, otherwise the file name.

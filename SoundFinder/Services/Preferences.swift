@@ -33,8 +33,10 @@ nonisolated enum Prefs {
     static let room = "room"
     static let hiddenRooms = "hiddenRooms"
     static let roomsChosen = "roomsChosen"
-    /// Club's column browser (genres, artists, albums) is shown.
+    /// The column browser of Club and Studio is shown (the key is from when only Club had one).
     static let showClubBrowser = "showClubBrowser"
+    /// Studio: the key samples are heard in ("" = their own).
+    static let projectKey = "projectKey"
 
     /// Keys carried over from the app's old bundle identifier (see `AppPaths.migrateLegacyDefaults`).
     static let migratedKeys = [

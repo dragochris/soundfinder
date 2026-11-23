@@ -1,6 +1,6 @@
 # SoundFinder Terms of Use
 
-Effective 4 November 2026
+Effective 23 November 2026
 
 SoundFinder (the app, together with the SoundFinder Bridge plug-ins) is published by Christian Drago ("I", "me"). By
 using it you agree to these terms.
@@ -35,6 +35,11 @@ promise that it is free of errors or that it suits a particular purpose.
 As far as the law allows, I am not liable for any loss or damage that comes from using SoundFinder or from not
 being able to use it, including lost data or lost work. Nothing in these terms limits rights that the law gives you
 and that cannot be limited by agreement.
+
+## Governing law
+
+These terms are governed by the law of Italy. If you use SoundFinder as a consumer, this does not take away the
+protection that the mandatory rules of the country where you live give you.
 
 ## Changes
 

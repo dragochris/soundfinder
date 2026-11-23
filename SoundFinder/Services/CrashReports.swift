@@ -14,7 +14,7 @@ nonisolated enum CrashReports {
     static func newest(in folder: URL = folder, after date: Date) -> URL? {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         return files
-            .filter { $0.lastPathComponent.hasPrefix("SoundFinder") && ["ips", "crash"].contains($0.pathExtension) }
+            .filter { $0.lastPathComponent.hasPrefix("SoundFinder-") && ["ips", "crash"].contains($0.pathExtension) }
             .compactMap { file -> (URL, Date)? in
                 guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                       modified > date else { return nil }

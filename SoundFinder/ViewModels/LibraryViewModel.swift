@@ -24,6 +24,8 @@ enum TextPrompt: Identifiable {
     case newPlaylist(addingSoundIDs: [Int64])
     case renamePlaylist(PlaylistInfo)
     case renameFolder(FolderNode, current: String)
+    /// Apple Intelligence: a smart list from what the user writes.
+    case smartListFromSentence
 
     var id: String {
         switch self {
@@ -32,6 +34,7 @@ enum TextPrompt: Identifiable {
         case .newPlaylist: return "newPlaylist"
         case .renamePlaylist(let playlist): return "renamePlaylist-\(playlist.id)"
         case .renameFolder(let node, _): return "renameFolder-\(node.id)"
+        case .smartListFromSentence: return "smartListFromSentence"
         }
     }
 
@@ -42,6 +45,7 @@ enum TextPrompt: Identifiable {
         case .newPlaylist: return "New List"
         case .renamePlaylist: return "Rename List"
         case .renameFolder: return "Rename Folder"
+        case .smartListFromSentence: return "New Smart List from a Sentence"
         }
     }
 
@@ -50,6 +54,7 @@ enum TextPrompt: Identifiable {
         case .renameTag, .renamePlaylist, .renameFolder: return "Rename"
         case .savePreset: return "Save"
         case .newPlaylist: return "Create"
+        case .smartListFromSentence: return "Make the Rules"
         }
     }
 
@@ -63,6 +68,8 @@ enum TextPrompt: Identifiable {
             return "Use “/” to put it inside another tag, as in “Ambience/Rain”. Tags inside it move along."
         case .renameFolder:
             return "Only SoundFinder shows this name; the folder on disk keeps its own. Leave it empty to go back to it."
+        case .smartListFromSentence:
+            return "Say which sounds, in your own words (“house tracks between 120 and 126 BPM in A minor”). Apple Intelligence makes the rules on this Mac; you see them before the list is saved."
         default:
             return nil
         }
@@ -174,6 +181,10 @@ final class LibraryViewModel {
     private(set) var similarSource: SimilarSource?
     /// Only the tracks that mix with this one, best first.
     private(set) var compatibleSource: CompatibleSource?
+    /// Apple Intelligence is working on an answer.
+    private(set) var isThinking = false
+    /// Search words Apple Intelligence made for each natural-language query.
+    private(set) var interpretations: [String: [String]] = [:]
     /// Match percentage (0...100) of each sound against the Find Similar reference.
     private(set) var similarityScores: [Int64: Int] = [:]
     private(set) var isAnalyzing = false
@@ -227,6 +238,7 @@ final class LibraryViewModel {
     /// The rooms the bar leaves out.
     private(set) var hiddenRooms: Set<Room> = Prefs.roomsHidden
     @ObservationIgnored private var isProposingRoles = false
+    @ObservationIgnored private var isProposingInstruments = false
     /// Visible sounds of each type ('' = not classified).
     private(set) var kindCounts: [String: Int] = [:]
     /// Visible sounds directly in each folder, and what the user gave folders (type, name, icon).
@@ -315,6 +327,7 @@ final class LibraryViewModel {
         loadBench()
         proposeRoles()
         if room == .importing && importPage == nil { showRecents = true }   // Import opens on what arrived
+        AudioPlayer.shared.followsProjectKey = room == .studio
         // Library keys are "<root id>|<name>", which only mean something inside one catalogue.
         disabledLibraries = Set(UserDefaults.standard.stringArray(forKey: disabledLibrariesKey) ?? [])
         similarityIndex = nil
@@ -453,6 +466,7 @@ final class LibraryViewModel {
         switch field {
         case .kind: return SoundKind(rawValue: value)?.title ?? value
         case .role: return MusicRole(rawValue: value).map { "\($0.title) (\($0 == .track ? Room.club.title : Room.studio.title))" } ?? value
+        case .instrument: return Instrument(rawValue: value)?.title ?? value
         case .tag, .category: return value
         }
     }
@@ -1006,18 +1020,22 @@ final class LibraryViewModel {
         applyFacets()
     }
 
-    /// Club's browser: one value per column (nil: all), and a new choice in a column clears the narrower ones, as a
-    /// column browser does.
+    /// The browser's columns in this room (Club: genre, artist, album; Studio: instrument, loop or one-shot, pack).
+    var browserFacets: [Facet] { Facet.browser(for: room) }
+
+    /// A room's browser: one value per column (nil: all), and a new choice in a column clears the narrower ones, as
+    /// a column browser does.
     func browse(_ facet: Facet, _ key: String?) {
         facetSelection.picked[facet] = key.map { [$0] }
-        for narrower in Facet.browser.drop(while: { $0 != facet }).dropFirst() { facetSelection.picked[narrower] = nil }
+        for narrower in browserFacets.drop(while: { $0 != facet }).dropFirst() { facetSelection.picked[narrower] = nil }
         applyFacets()
     }
 
-    /// Leaving Club drops what its browser picked.
+    /// Leaving a room drops what its browser picked.
     private func clearBrowser() {
-        guard Facet.browser.contains(where: { !(facetSelection.picked[$0] ?? []).isEmpty }) else { return }
-        for facet in Facet.browser { facetSelection.picked[facet] = nil }
+        let facets = browserFacets
+        guard facets.contains(where: { !(facetSelection.picked[$0] ?? []).isEmpty }) else { return }
+        for facet in facets { facetSelection.picked[facet] = nil }
         applyFacets()
     }
 
@@ -1116,8 +1134,11 @@ final class LibraryViewModel {
     ) throws {
         if textEmbedder == nil { textEmbedder = TextEmbedder() }
         guard let embedder = textEmbedder, embedder.isAvailable else { return }
-        let language = TextEmbedder.language(of: query)
-        guard let queryVector = embedder.vector(for: query, language: language) else { return }
+        // what Apple Intelligence understood, when it has: English words, ranked against the English embeddings
+        let interpreted = interpretedWords?.joined(separator: " ")
+        let text = interpreted ?? query
+        let language = TextEmbedder.language(of: text)
+        guard let queryVector = embedder.vector(for: text, language: language) else { return }
 
         if embeddingIndex[language] == nil {
             let words = Dictionary(
@@ -1133,7 +1154,8 @@ final class LibraryViewModel {
 
         let documents = (embeddingIndex[language] ?? []).filter { byID[$0.id] != nil }
         let ranked = NaturalLanguageRanker.rank(
-            query: queryVector, queryWords: NaturalLanguageRanker.significantWords(in: query),
+            query: queryVector, queryWords: NaturalLanguageRanker.significantWords(in: query)
+                + NaturalLanguageRanker.significantWords(in: interpreted ?? ""),
             documents: documents)
         similarityScores = Dictionary(ranked.map { ($0.id, $0.percent) }, uniquingKeysWith: { first, _ in first })
         setResults(ranked.compactMap { byID[$0.id] })
@@ -1421,7 +1443,10 @@ final class LibraryViewModel {
             (try? repository.isEnabled(.analyzeMusic, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
         }.keys)
         guard let pending = try? repository.pendingMusicAnalysis(rootIDs: roots).filter({ !CloudFiles.isOnlineOnly($0.path) }),
-              !pending.isEmpty else { return }
+              !pending.isEmpty else {
+            await listenForInstruments()
+            return
+        }
         isAnalyzing = true
         defer { isAnalyzing = false }
         let activity = beginActivity(.analysis, title: String(localized: "Analyzing music"), unit: String(localized: "sounds"), total: pending.count)
@@ -1451,6 +1476,49 @@ final class LibraryViewModel {
         finishActivity(activity, summary: done < pending.count
             ? String(localized: "Music analysis paused after \(ListText.count(done)) of \(ListText.count(pending.count)) sounds")
             : String(localized: "Analyzed \(ListText.count(done)) music sounds"))
+        if done == pending.count {
+            isAnalyzing = false
+            await listenForInstruments()
+        }
+    }
+
+    /// Full analysis, Studio: listens with Apple's classifier to the samples whose names do not say what plays, in
+    /// folders where listening is on, and proposes the instrument it hears. Pausable like the analysis.
+    func listenForInstruments() async {
+        guard let repository, !isAnalyzing else { return }
+        let roots = Set(rootPaths.filter {
+            (try? repository.isEnabled(.detectMusic, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
+        }.keys)
+        guard let pending = try? repository.pendingInstrumentListening(rootIDs: roots, version: InstrumentDetector.version)
+            .filter({ !CloudFiles.isOnlineOnly($0.path) }), !pending.isEmpty else { return }
+        isAnalyzing = true
+        defer { isAnalyzing = false }
+        let activity = beginActivity(.analysis, title: String(localized: "Listening for instruments"), unit: String(localized: "sounds"), total: pending.count)
+        var listened = 0, proposed = 0
+        for start in stride(from: 0, to: pending.count, by: 16) {
+            if isAnalysisPaused { break }
+            let batch = Array(pending[start..<min(start + 16, pending.count)])
+            let workers = PowerPolicy.workers()
+            let results = await Task.detached(priority: PowerPolicy.priority()) {
+                var heard = [(instrument: Instrument?, confidence: Double)](repeating: (nil, 0), count: batch.count)
+                let lock = NSLock()
+                PowerPolicy.forEach(batch.count, workers: workers) { index in
+                    let result = InstrumentDetector.listen(url: URL(fileURLWithPath: batch[index].path)) ?? (nil, 0)
+                    lock.lock(); heard[index] = result; lock.unlock()
+                }
+                return batch.indices.map { (soundID: batch[$0].soundID, instrument: heard[$0].instrument, confidence: heard[$0].confidence) }
+            }.value
+            perform { proposed += try repository.storeInstrumentListening(results, version: InstrumentDetector.version) }
+            listened += batch.count
+            advanceActivity(activity, done: listened)
+        }
+        pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+        if proposed > 0 { record("suggestion", "Listening proposed an instrument for \(proposed) samples") }
+        markCatalogChanged()
+        refresh()
+        finishActivity(activity, summary: listened < pending.count
+            ? String(localized: "Listening paused after \(ListText.count(listened)) of \(ListText.count(pending.count)) samples")
+            : String(localized: "Listened to \(ListText.count(listened)) samples: \(ListText.count(proposed)) instruments heard"))
     }
 
     /// Full analysis: listens to the sounds whose type is still open and proposes Music where it hears music.
@@ -1596,8 +1664,10 @@ final class LibraryViewModel {
     func enter(_ newRoom: Room) {
         guard newRoom != room else { return }
         if room == .importing { leaveImportPages() }
-        if room == .club { clearBrowser() }
+        clearBrowser()
         room = newRoom
+        AudioPlayer.shared.followsProjectKey = newRoom == .studio
+        facetCounts = [:]   // the browser counts the new room's sounds, not the last one's
         showsAllRooms = false
         if newRoom != .cinema || kindFilter == .music { kindFilter = nil }
         onlineLibrary = nil
@@ -1609,6 +1679,7 @@ final class LibraryViewModel {
     private func enterImport() {
         guard room != .importing else { return }
         room = .importing
+        AudioPlayer.shared.followsProjectKey = false
         showsAllRooms = false
         kindFilter = nil
         onlineLibrary = nil
@@ -1687,6 +1758,7 @@ final class LibraryViewModel {
     /// Review for their folder or name prefix first, else their metadata. A few at once (a type changed) right away;
     /// many (a new library, the first launch with rooms: 31 000 take a second) off the main thread.
     func proposeRoles() {
+        proposeInstruments()
         guard let repository, !isProposingRoles,
               let items = try? repository.pendingRoleItems(), !items.isEmpty,
               let rules = try? repository.reviewRules().filter({ $0.field == .role }) else { return }
@@ -1721,6 +1793,44 @@ final class LibraryViewModel {
             }
             return (item.soundID, MusicRole.guess(item.clues))
         }
+    }
+
+    /// Studio: proposes an instrument for the samples whose names were not looked at yet (many off the main thread).
+    func proposeInstruments() {
+        guard let repository, !isProposingInstruments,
+              let items = try? repository.pendingInstrumentNames(), !items.isEmpty else { return }
+        func found(_ items: [SoundRepository.InstrumentItem]) -> [(soundID: Int64, found: (instrument: Instrument, confidence: Double)?)] {
+            items.map { ($0.soundID, Instrument.fromNames(fileName: $0.fileName, folders: $0.folders)) }
+        }
+        guard items.count > 500 else {
+            perform { try repository.storeInstrumentNames(found(items)) }
+            markCatalogChanged()
+            return
+        }
+        isProposingInstruments = true
+        Task {
+            let results = await Task.detached(priority: .utility) {
+                items.map { ($0.soundID, Instrument.fromNames(fileName: $0.fileName, folders: $0.folders)) }
+            }.value
+            perform { try repository.storeInstrumentNames(results) }
+            isProposingInstruments = false
+            markCatalogChanged()
+            pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+            refresh()
+            proposeInstruments()
+        }
+    }
+
+    /// Studio: the instrument decided by hand (nil: back to the proposal). Logged and undoable.
+    func setInstrument(_ instrument: Instrument?, for sounds: [Sound]) {
+        guard let repository, !sounds.isEmpty else { return }
+        perform {
+            let undo = try repository.setInstrument(instrument, soundIDs: sounds.map(\.id))
+            record("kind", "\(instrument?.title ?? "Proposed instrument") for \(Self.describe(sounds))", undo: undo)
+        }
+        pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+        markCatalogChanged()
+        refresh()
     }
 
     /// Track or sample, decided by hand (nil: back to the proposal). Logged and undoable.
@@ -1853,7 +1963,44 @@ final class LibraryViewModel {
         case .renamePlaylist(let playlist):
             mutate { try $0.renamePlaylist(playlist.id, to: text) }
         case .renameFolder(let node, _): renameFolder(node, to: text)
+        case .smartListFromSentence: Task { await makeSmartList(from: text) }
         }
+    }
+
+    // MARK: - Apple Intelligence
+
+    /// Apple Intelligence makes the rules of a smart list from a sentence; the list editor opens with them, so
+    /// nothing is saved before the user has seen it.
+    func makeSmartList(from sentence: String) async {
+        let text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        isThinking = true
+        defer { isThinking = false }
+        do {
+            let list = try await AppleIntelligence.smartList(from: text)
+            guard !list.rules.rules.isEmpty else {
+                errorMessage = String(localized: "Apple Intelligence could not make rules from “\(text)”. Try other words, or make the list by hand.")
+                return
+            }
+            editingList = ListDraft(id: nil, name: list.name, smart: true, rules: list.rules)
+        } catch {
+            errorMessage = String(localized: "Apple Intelligence could not answer: \(error.localizedDescription)")
+        }
+    }
+
+    /// Natural-language search: Apple Intelligence turns the description into search words (in English, as most
+    /// libraries are named), kept for this query; the ranking then uses them.
+    func interpretQuery() async {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Prefs.naturalLanguageEnabled, AppleIntelligence.isAvailable, text.count >= 3, interpretations[text] == nil else { return }
+        guard let words = try? await AppleIntelligence.searchWords(for: text), !words.isEmpty else { return }
+        interpretations[text] = words
+        if query.trimmingCharacters(in: .whitespacesAndNewlines) == text { refresh() }
+    }
+
+    /// The search words Apple Intelligence made for the current query, if any.
+    var interpretedWords: [String]? {
+        Prefs.naturalLanguageEnabled ? interpretations[query.trimmingCharacters(in: .whitespacesAndNewlines)] : nil
     }
 
     // MARK: - Open in an application

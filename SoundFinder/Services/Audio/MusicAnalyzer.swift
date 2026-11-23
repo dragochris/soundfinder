@@ -113,7 +113,8 @@ nonisolated enum MusicAnalyzer {
             guard frames > 0, let data = buffer.floatChannelData else { break }
             for channel in 0..<channels {
                 let samples = UnsafeBufferPointer(start: data[channel], count: frames)
-                sum += Double(vDSP.sum(samples))
+                let chunkSum = Double(vDSP.sum(samples))
+                if chunkSum.isFinite { sum += chunkSum }   // a broken file has no average to speak of
                 for index in 0..<frames {
                     let value = abs(samples[index])
                     if value >= 0.999 {
@@ -218,6 +219,11 @@ nonisolated enum MusicAnalyzer {
             var mix = [Float](repeating: 0, count: frames)
             for channel in 0..<channels { vDSP.add(mix, UnsafeBufferPointer(start: data[channel], count: frames), result: &mix) }
             vDSP.multiply(1 / Float(channels), mix, result: &mix)
+            // Samples that are not numbers, infinite or far over full scale (a broken float file) count as silence: one
+            // of them would spread to every spectrum it is part of.
+            if !(vDSP.sumOfSquares(mix) < 1e9) {
+                for index in mix.indices where !(abs(mix[index]) <= 1_000) { mix[index] = 0 }
+            }
             mono.append(contentsOf: mix)
         }
         return mono
@@ -311,7 +317,7 @@ nonisolated enum MusicAnalyzer {
 
     // MARK: - Key
 
-    private static let names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+    static let names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
     // Krumhansl–Kessler profiles (on 60 named loops of the library they matched better than Sha'ath's).
     private static let majorProfile: [Double] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
     private static let minorProfile: [Double] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
@@ -470,7 +476,13 @@ nonisolated enum MusicAnalyzer {
                 }
             }
             for band in 0..<fingerprintBands {
-                let first = max(Int(edges[band] / binWidth), 1), last = min(max(Int(edges[band + 1] / binWidth), first + 1), half)
+                let first = max(Int(edges[band] / binWidth), 1)
+                // A band that starts above the file's Nyquist frequency (an 8 kHz file has nothing over 4 kHz) is silent.
+                guard first < half else {
+                    picture.append(0)
+                    continue
+                }
+                let last = min(max(Int(edges[band + 1] / binWidth), first + 1), half)
                 let energy = magnitudes[first..<last].reduce(0, +)
                 let decibels = 10 * log10(max(Double(energy), 1e-12))
                 picture.append(UInt8(min(max((decibels + 40) * 2, 0), 255)))

@@ -105,6 +105,30 @@ struct ListColumn {
             column.text = { sound, _ in text(sound) }
             columns.append(column)
         }
+        // Studio: what plays (decided or proposed: the tooltip says which) and the pack.
+        var instrument = ListColumn(id: "instrument", title: String(localized: "Instrument"), kind: .text, width: .fixed(96))
+        instrument.alignment = .center
+        instrument.hiddenByDefault = true
+        instrument.text = { sound, _ in sound.instrument?.title ?? "" }
+        instrument.tooltip = { sound in
+            guard sound.instrument != nil else { return nil }
+            return sound.instrumentDecided ? String(localized: "Decided") : String(localized: "Proposed: confirm it in Import ▸ Review, or right-click ▸ Instrument")
+        }
+        columns.append(instrument)
+        var pack = ListColumn(id: "pack", title: String(localized: "Pack"), kind: .text, width: .flexible(min: 60, ideal: 140, grows: false))
+        pack.hiddenByDefault = true
+        pack.text = { sound, _ in sound.pack }
+        columns.append(pack)
+        // Cinema: scene and take from the set.
+        for (id, title, text) in [("scene", String(localized: "Scene"), { (sound: Sound) in sound.scene }),
+                                  ("take", String(localized: "Take"), { (sound: Sound) in sound.take })] {
+            var column = ListColumn(id: id, title: title, kind: .text, width: .fixed(64))
+            column.alignment = .center
+            column.hiddenByDefault = true
+            column.text = { sound, _ in text(sound) }
+            columns.append(column)
+        }
+
         var year = ListColumn(id: "year", title: String(localized: "Year"), kind: .text, width: .fixed(52))
         year.alignment = .center
         year.hiddenByDefault = true

@@ -52,6 +52,10 @@ nonisolated enum ListSort {
         case "album": return text { $0.album }
         case "genre": return text { $0.genre }
         case "year": return { ($0.year ?? 0) < ($1.year ?? 0) }
+        case "instrument": return text { $0.instrument?.title ?? "" }
+        case "pack": return text { $0.pack }
+        case "scene": return text { $0.scene }
+        case "take": return text { $0.take }
         default: return nil
         }
     }

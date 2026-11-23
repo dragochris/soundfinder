@@ -16,6 +16,9 @@ nonisolated struct EmbeddedMetadata: Equatable, Sendable {
     var genre = ""
     /// Release year (from a date or a year tag).
     var year: Int?
+    /// Scene and take of a recording from the set (iXML, or the BWF description's sSCENE= and sTAKE=).
+    var scene = ""
+    var take = ""
     /// Whether the file says it is a loop or a one-shot (ACID chunk, sampler loop, Apple Loop).
     var loopHint = MusicRole.LoopHint.none
 }
@@ -25,7 +28,7 @@ nonisolated struct EmbeddedMetadata: Equatable, Sendable {
 /// music tags of mp3, m4a and flac through Core Audio.
 nonisolated enum MetadataReader {
     /// Bump when the reader learns something new, so existing sounds are re-read on the next scan.
-    static let version = 6
+    static let version = 7
 
     private static let maxTextLength = 2_000
 
@@ -125,6 +128,9 @@ nonisolated enum MetadataReader {
             result.info = recordingInfo(iXML: iXML)
         }
         if result.info.recordedAt == nil { result.info.recordedAt = originationDate(bextDate, bextTime) }
+        let slate = sceneAndTake(iXML: iXML, bextDescription: bextDescription)
+        result.scene = slate.scene
+        result.take = slate.take
         result.description = [bextDescription, infoDescription].first { !clean($0).isEmpty } ?? ""
         if result.designer.isEmpty { result.designer = bextOriginator }
         return result
@@ -337,6 +343,23 @@ nonisolated enum MetadataReader {
         position += Int(descriptionLength) + 16   // width, height, depth, colours
         guard let length = number(), position + Int(length) <= block.endIndex else { return nil }
         return (type, block[position..<(position + Int(length))])
+    }
+
+    /// Scene and take as production recorders write them: iXML's SCENE and TAKE, else "sSCENE=12A" and "sTAKE=3"
+    /// lines in the BWF description.
+    static func sceneAndTake(iXML: String, bextDescription: String) -> (scene: String, take: String) {
+        var scene = iXML.isEmpty ? "" : clean(xmlValue("SCENE", in: iXML))
+        var take = iXML.isEmpty ? "" : clean(xmlValue("TAKE", in: iXML))
+        for line in bextDescription.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { continue }
+            switch parts[0].uppercased() {
+            case "SSCENE", "SCENE": if scene.isEmpty { scene = parts[1] }
+            case "STAKE", "TAKE": if take.isEmpty { take = parts[1] }
+            default: break
+            }
+        }
+        return (scene, take)
     }
 
     /// The first plausible year in a tag: "2014", "2014-06-02", "(P) 1998".

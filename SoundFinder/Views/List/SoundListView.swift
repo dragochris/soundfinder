@@ -470,7 +470,7 @@ final class SoundListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
     private func apply(_ saved: ColumnLayout, to table: NSTableView) {
         isApplyingLayout = true
         defer { isApplyingLayout = false }
-        saved.apply(to: table)
+        saved.apply(to: table, shownIfNew: layout.shownColumns)
         // the match column only shows with similarity results, whatever the layout says
         table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("match"))?.isHidden = !showsMatch
     }
@@ -497,7 +497,18 @@ struct SoundContextMenu: View {
 /// The columns of the list as the user left them: order, widths of the resizable ones, and which are hidden.
 struct ColumnLayout: Codable, Equatable {
     /// `general` for most lists, `music` for Music and the Studio room, `club` for the Club room.
-    enum Name: String { case general, music, club }
+    enum Name: String {
+        case general, music, club
+
+        /// The columns this layout shows at first, also when it was saved before they existed.
+        var shownColumns: Set<String> {
+            switch self {
+            case .general: return []
+            case .music: return ["bpm", "quality", "instrument", "pack"]
+            case .club: return ["artist", "album", "genre", "year", "bpm"]
+            }
+        }
+    }
 
     var order: [String]
     var widths: [String: Double]
@@ -521,10 +532,11 @@ struct ColumnLayout: Codable, Equatable {
             hidden: columns.filter(\.isHidden).map(\.identifier.rawValue))
     }
 
-    /// Music the first time: the other lists' layout, with tempo and key and the quality shown.
+    /// Music (and Studio) the first time: the other lists' layout, with tempo and key, the quality, the instrument and
+    /// the pack shown.
     static func defaultMusic(from general: ColumnLayout) -> ColumnLayout {
         var layout = general
-        layout.hidden.removeAll { $0 == "bpm" || $0 == "quality" }
+        layout.hidden.removeAll { Name.music.shownColumns.contains($0) }
         return layout
     }
 
@@ -536,22 +548,24 @@ struct ColumnLayout: Codable, Equatable {
         let hidden = ["description", "categories", "channels", "sampleFormat", "loudness", "library", "quality"]
         layout.hidden.removeAll { shown.contains($0) }
         layout.hidden += hidden.filter { !layout.hidden.contains($0) }
-        // the collection right after the name
-        let collection = shown.filter { layout.order.contains($0) }
-        layout.order.removeAll { collection.contains($0) }
+        // the collection right after the name (also when the other lists' layout is older than these columns)
+        layout.order.removeAll { shown.contains($0) }
         let after = (layout.order.firstIndex(of: "name") ?? 0) + 1
-        layout.order.insert(contentsOf: collection, at: min(after, layout.order.count))
+        layout.order.insert(contentsOf: shown, at: min(after, layout.order.count))
         return layout
     }
 
-    func apply(to table: NSTableView) {
+    /// `shownIfNew`: columns this layout does not know (added after it was saved) that it shows at first.
+    func apply(to table: NSTableView, shownIfNew: Set<String> = []) {
         for (target, id) in order.enumerated() {
             let current = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
             if current >= 0, current != target, target < table.numberOfColumns { table.moveColumn(current, toColumn: target) }
         }
         for column in table.tableColumns {
             let id = column.identifier.rawValue
-            column.isHidden = hidden.contains(id)
+            // a column added after this layout was saved starts as it would in a new one
+            column.isHidden = order.contains(id) ? hidden.contains(id)
+                : shownIfNew.contains(id) ? false : ListColumn.byID[id]?.hiddenByDefault ?? false
             if let width = widths[id], !column.resizingMask.isEmpty { column.width = CGFloat(width) }
         }
     }

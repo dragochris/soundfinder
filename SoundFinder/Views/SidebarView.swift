@@ -207,6 +207,14 @@ struct SidebarView: View {
             Button("New Smart List…") { library.newList(smart: true) }
         }
         .buttonStyle(.link)
+        if AppleIntelligence.isAvailable {
+            HStack(spacing: 4) {
+                Button("New Smart List from a Sentence…") { library.prompt = .smartListFromSentence }
+                    .buttonStyle(.link)
+                    .help(Text("Apple Intelligence makes the rules from what you write, on this Mac"))
+                if library.isThinking { ProgressView().controlSize(.mini) }
+            }
+        }
     }
 
     // MARK: - Libraries

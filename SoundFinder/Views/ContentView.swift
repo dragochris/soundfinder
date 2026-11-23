@@ -39,6 +39,11 @@ struct ContentView: View {
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
             library.refresh()
+            // natural language: once typing has paused, Apple Intelligence turns the description into search words
+            guard naturalLanguage else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await library.interpretQuery()
         }
         .onChange(of: useThesaurus) { library.refresh() }
         .onChange(of: naturalLanguage) {
@@ -190,13 +195,25 @@ struct ContentView: View {
     /// The search field, the list with the player under it, and the path of the selected sound.
     @ViewBuilder private var soundsDetail: some View {
                 searchField
+                if naturalLanguage, let words = library.interpretedWords, !library.query.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "apple.intelligence").foregroundStyle(.secondary)
+                        Text("Searching for: \(words.joined(separator: ", "))").lineLimit(1)
+                        Spacer()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                    .help(Text("Apple Intelligence turned your description into these words, on this Mac"))
+                }
                 Divider()
                 if showFilterBar {
                     FilterBar()
                     Divider()
                 }
-                if showClubBrowser && library.room == .club && !library.showsAllRooms {
-                    ClubBrowser()
+                if showClubBrowser && !library.browserFacets.isEmpty && !library.showsAllRooms {
+                    RoomBrowser()
                     Divider()
                 }
                 PlayerSplit(sound: selectedSound) {
@@ -243,13 +260,17 @@ struct ContentView: View {
                 .help(Text("Clear search"))
             }
 
-            if library.room == .club {
+            if library.room == .studio {
+                ProjectKeyMenu()
+            }
+
+            if !library.browserFacets.isEmpty {
                 Toggle(isOn: $showClubBrowser) {
                     Image(systemName: "rectangle.split.3x1")
                 }
                 .toggleStyle(.button)
                 .buttonStyle(.borderless)
-                .help(Text("Browser: genres, artists and albums"))
+                .help(library.room == .club ? Text("Browser: genres, artists and albums") : Text("Browser: instruments, loops and one-shots, packs"))
             }
 
             if library.room != .importing {

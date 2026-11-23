@@ -246,6 +246,26 @@ final class AudioPlayer {
         didSet { engine.pitchShift = Float(keyShift * 100) }
     }
 
+    /// Studio: the key of the project; each Music sound with a known key is heard moved into it (nil: as it is).
+    var projectKey: String? = UserDefaults.standard.string(forKey: Prefs.projectKey).flatMap { $0.isEmpty ? nil : $0 } {
+        didSet {
+            UserDefaults.standard.set(projectKey ?? "", forKey: Prefs.projectKey)
+            if projectKey == nil, followsProjectKey { keyShift = 0 }
+        }
+    }
+
+    /// The project key applies (in the Studio room).
+    var followsProjectKey = false {
+        didSet { if !followsProjectKey && oldValue && projectKey != nil { keyShift = 0 } }
+    }
+
+    /// The shift the project key asks for this sound: into the key, or none when the sound's key is not known.
+    private func applyProjectKey(to sound: Sound) {
+        guard followsProjectKey, let projectKey else { return }
+        let shift = sound.kind == .music ? sound.music?.key.flatMap { ProjectKey.shift(from: $0, to: projectKey) } : nil
+        if keyShift != shift ?? 0 { keyShift = shift ?? 0 }
+    }
+
     /// The binaural speaker layout for a file of `channels` channels (the user's, or the standard one).
     static func binauralLayout(channels: Int) -> BinauralLayout {
         UserDefaults.standard.string(forKey: Prefs.binauralLayout + String(channels))
@@ -530,6 +550,7 @@ final class AudioPlayer {
         }
         requestToken += 1
         isPreparing = false
+        applyProjectKey(to: sound)
         followBridge(restart: false)
         do {
             guard try load(sound, keepSelection: keepSelection) else {

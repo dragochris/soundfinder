@@ -113,6 +113,78 @@ private func testMusicAnalyzer(_ ctx: Context) async throws {
 }
 
 /// Sample packs say tempo and key in the name; the name wins over the audio.
+/// Files sampled at 8 or 11.025 kHz have nothing above their Nyquist frequency, where the upper bands of the
+/// duplicate picture used to start: the analysis crashed the app (Range requires lowerBound <= upperBound).
+private func testMusicAnalyzerLowSampleRates(_ ctx: Context) async throws {
+    let dir = try makeTempDirectory("music-low-rate")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let bands = MusicAnalyzer.fingerprintBands
+    for rate in [8_000.0, 11_025.0, 22_050.0] {
+        let url = dir.appendingPathComponent("noise-\(Int(rate)).wav")
+        try writeMono(url, seconds: 3, rate: rate) { _ in Float.random(in: -0.3...0.3) }
+        guard let picture = MusicAnalyzer.analyze(url: url)?.fingerprint else {
+            check(false, "\(Int(rate)) Hz file analysed")
+            continue
+        }
+        equal(picture.count, MusicAnalyzer.fingerprintFrames * bands, "\(Int(rate)) Hz: the picture has every band of every frame")
+        for band in 0..<bands {
+            let lowEdge = 100 * pow(80, Double(band) / Double(bands))
+            let values = stride(from: band, to: picture.count, by: bands).map { picture[$0] }
+            if lowEdge >= rate / 2 {
+                check(values.allSatisfy { $0 == 0 }, "\(Int(rate)) Hz: band \(band) (from \(Int(lowEdge)) Hz) is above Nyquist and stays silent")
+            } else {
+                check(values.contains { $0 > 0 }, "\(Int(rate)) Hz: band \(band) (from \(Int(lowEdge)) Hz) carries the noise")
+            }
+        }
+    }
+}
+
+/// Samples that are not numbers, infinite or far over full scale (broken 32-bit float files, like the "NaN.wav" test
+/// files) crashed the analysis, and their average could not be stored, which would have lost the whole batch.
+private func testMusicAnalyzerBrokenSamples(_ ctx: Context) async throws {
+    let dir = try makeTempDirectory("music-broken")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let db = try DatabaseManager(url: dir.appendingPathComponent("library.sqlite"), schemaURL: ctx.schema)
+    let repo = SoundRepository(db: db)
+    try db.run("INSERT INTO library_roots(path, added_at) VALUES('/R', 1)")
+    func tone(_ index: Int) -> Float { 0.4 * Float(sin(2 * Double.pi * 440 * Double(index) / 44_100)) }
+    let cases: [(name: String, sample: (Int) -> Float)] = [
+        ("nan", { _ in .nan }),
+        ("infinite", { $0.isMultiple(of: 2) ? .infinity : -.infinity }),
+        ("huge", { $0.isMultiple(of: 3) ? 3e38 : -3e38 }),
+        ("some-nan", { $0.isMultiple(of: 10_000) ? .nan : tone($0) }),
+        ("one-infinite", { $0 == 30_000 ? .infinity : tone($0) }),
+    ]
+    for (offset, item) in cases.enumerated() {
+        let url = dir.appendingPathComponent("\(item.name).wav")
+        try writeMono(url, seconds: 3, item.sample)
+        guard let result = MusicAnalyzer.analyze(url: url) else {
+            check(false, "\(item.name): analysed")
+            continue
+        }
+        equal(result.fingerprint.count, MusicAnalyzer.fingerprintFrames * MusicAnalyzer.fingerprintBands, "\(item.name): a whole picture")
+        let info = result.info
+        check([info.bpm ?? 0, info.bpmConfidence, info.keyConfidence, info.cutoff ?? 0, info.dcOffset, info.leadingSilence, info.trailingSilence]
+            .allSatisfy(\.isFinite), "\(item.name): only numbers: \(info)")
+        let id = Int64(offset + 1)
+        try db.run(
+            """
+            INSERT INTO sounds(id, root_id, path, file_name, format, duration, file_size, file_mtime, added_at, kind)
+            VALUES(?, 1, ?, ?, 'wav', 3, 1, 1, 1, 'music')
+            """,
+            [.int(id), .text(url.path), .text(url.lastPathComponent)])
+        do { try repo.saveMusicAnalysis([(id, 1, result)]) } catch { check(false, "\(item.name): saved: \(error)") }
+    }
+    check(try repo.pendingMusicAnalysis(rootIDs: [1]).isEmpty, "all of them kept, none tried again")
+
+    // a few broken samples do not hide the sound around them
+    let clean = dir.appendingPathComponent("clean.wav")
+    try writeMono(clean, seconds: 3) { tone($0) }
+    let reference = MusicAnalyzer.analyze(url: clean)?.fingerprint ?? []
+    let damaged = MusicAnalyzer.analyze(url: dir.appendingPathComponent("one-infinite.wav"))?.fingerprint ?? []
+    check(MusicAnalyzer.similarity(reference, damaged) > 0.9, "one broken sample leaves the picture: \(MusicAnalyzer.similarity(reference, damaged))")
+}
+
 private func testTempoAndKeyFromName(_ ctx: Context) async throws {
     func read(_ name: String) -> String {
         let found = MusicAnalyzer.tempoAndKey(inFileName: name)
@@ -192,6 +264,8 @@ private func testMigrationFromV15(_ ctx: Context) async throws {
 let musicTests: [TestCase] = [
     ("migration from v15", testMigrationFromV15),
     ("music analyzer", testMusicAnalyzer),
+    ("music analyzer at low sample rates", testMusicAnalyzerLowSampleRates),
+    ("music analyzer with broken samples", testMusicAnalyzerBrokenSamples),
     ("tempo and key from the name", testTempoAndKeyFromName),
     ("music in the catalogue", testMusicCatalogue),
 ]

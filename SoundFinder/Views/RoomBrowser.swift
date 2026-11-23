@@ -1,15 +1,17 @@
 import SwiftUI
 
-/// Club's column browser, as in a music library: genres, then the artists of the genre, then their albums, each with
-/// how many tracks. Choosing narrows the list at once (without searching again); "All" in a column lets it go.
-struct ClubBrowser: View {
+/// A room's column browser, as in a music library. Club: genres, then the artists of the genre, then their albums;
+/// Studio: instruments, then loops or one-shots, then packs. Each value with how many sounds; choosing narrows the list
+/// at once (without searching again); "All" in a column lets it go.
+struct RoomBrowser: View {
     @Environment(\.library) private var library
 
     var body: some View {
+        let facets = library.browserFacets
         HStack(spacing: 0) {
-            ForEach(Facet.browser) { facet in
+            ForEach(facets) { facet in
                 BrowserColumn(facet: facet)
-                if facet != Facet.browser.last { Divider() }
+                if facet != facets.last { Divider() }
             }
         }
         .frame(height: 150)
@@ -45,6 +47,9 @@ private struct BrowserColumn: View {
         switch facet {
         case .genre: return String(localized: "All Genres (\(count))")
         case .artist: return String(localized: "All Artists (\(count))")
+        case .instrument: return String(localized: "All Instruments (\(count))")
+        case .shape: return String(localized: "Loops and One-Shots")
+        case .pack: return String(localized: "All Packs (\(count))")
         default: return String(localized: "All Albums (\(count))")
         }
     }

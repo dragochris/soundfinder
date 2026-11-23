@@ -70,7 +70,7 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
     case name, folder, duration, loudness, truePeak, loudnessRange, brightness
     case format, sampleRate, bitDepth, channels, kind, tag, label, rating, starred
     case source, licence, microphone, location, licenceExpired, missing, addedWithin, fileSize, bpm, musicalKey, uses
-    case artist, album, genre, year
+    case artist, album, genre, year, instrument, scene, take
 
     var id: String { rawValue }
 
@@ -78,10 +78,10 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
 
     var valueType: ValueType {
         switch self {
-        case .name, .folder, .tag, .source, .licence, .microphone, .location, .artist, .album, .genre: return .text
+        case .name, .folder, .tag, .source, .licence, .microphone, .location, .artist, .album, .genre, .scene, .take: return .text
         case .duration, .loudness, .truePeak, .loudnessRange, .brightness, .sampleRate, .bitDepth,
              .rating, .addedWithin, .fileSize, .bpm, .uses, .year: return .number
-        case .format, .channels, .kind, .label, .musicalKey: return .choice
+        case .format, .channels, .kind, .label, .musicalKey, .instrument: return .choice
         case .starred, .missing, .licenceExpired: return .flag
         }
     }
@@ -119,6 +119,9 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
         case .album: return String(localized: "Album")
         case .genre: return String(localized: "Genre")
         case .year: return String(localized: "Year")
+        case .instrument: return String(localized: "Instrument")
+        case .scene: return String(localized: "Scene")
+        case .take: return String(localized: "Take")
         }
     }
 
@@ -154,6 +157,7 @@ nonisolated enum RuleField: String, CaseIterable, Codable, Identifiable, Sendabl
         case .format: return ["wav", "aif", "aiff", "flac", "mp3", "m4a", "caf", "ogg"].map { ($0, $0.uppercased()) }
         case .channels: return [("1", "Mono"), ("2", "Stereo"), ("4", "Quad"), ("6", "5.1"), ("8", "7.1")]
         case .kind: return [("", "Not classified")] + SoundKind.allCases.map { ($0.rawValue, $0.title) }
+        case .instrument: return Instrument.allCases.map { ($0.rawValue, $0.title) }
         case .label: return [("0", "No label")] + ColorLabel.allCases.map { (String($0.rawValue), $0.title) }
         case .musicalKey:
             return ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"].flatMap { root in
@@ -236,13 +240,21 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
     case format, sampleRate, bitDepth, channels, kind, label, rating
     /// Club's column browser.
     case genre, artist, album
+    /// Studio's column browser.
+    case instrument, shape, pack
 
     var id: String { rawValue }
 
     /// The facets of the filter bar.
     static let filterBar: [Facet] = [.format, .sampleRate, .bitDepth, .channels, .kind, .label, .rating]
-    /// The columns of Club's browser, from the widest choice to the narrowest.
-    static let browser: [Facet] = [.genre, .artist, .album]
+    /// The columns of a room's browser, from the widest choice to the narrowest (none outside Club and Studio).
+    static func browser(for room: Room) -> [Facet] {
+        switch room {
+        case .club: return [.genre, .artist, .album]
+        case .studio: return [.instrument, .shape, .pack]
+        default: return []
+        }
+    }
 
     var title: String {
         switch self {
@@ -256,6 +268,9 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
         case .genre: return String(localized: "Genre")
         case .artist: return String(localized: "Artist")
         case .album: return String(localized: "Album")
+        case .instrument: return String(localized: "Instrument")
+        case .shape: return String(localized: "Loop or One-Shot")
+        case .pack: return String(localized: "Pack")
         }
     }
 
@@ -272,6 +287,9 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
         case .genre: return sound.genre
         case .artist: return sound.artist
         case .album: return sound.album
+        case .instrument: return sound.instrument?.rawValue ?? ""
+        case .shape: return sound.shape?.rawValue ?? ""
+        case .pack: return sound.pack
         }
     }
 
@@ -291,7 +309,9 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
         case .kind: return SoundKind(stored: key)?.title ?? key
         case .label: return Int(key).flatMap(ColorLabel.init(rawValue:))?.title ?? key
         case .rating: return key == "0" ? String(localized: "Not rated") : String(repeating: "★", count: Int(key) ?? 0)
-        case .genre, .artist, .album: return key
+        case .genre, .artist, .album, .pack: return key
+        case .instrument: return Instrument(rawValue: key)?.title ?? key
+        case .shape: return key == SampleShape.loop.rawValue ? SampleShape.loop.title : SampleShape.oneShot.title
         }
     }
 
@@ -299,7 +319,8 @@ nonisolated enum Facet: String, CaseIterable, Identifiable, Sendable {
     func sortKey(_ key: String) -> Double {
         switch self {
         case .format, .kind: return 0
-        case .genre, .artist, .album: return key.isEmpty ? 1 : 0   // "Unknown" last
+        case .genre, .artist, .album, .pack, .shape: return key.isEmpty ? 1 : 0   // "Unknown" last
+        case .instrument: return key.isEmpty ? 99 : Double(Instrument.allCases.firstIndex { $0.rawValue == key } ?? 98)
         default: return Double(key) ?? -1
         }
     }

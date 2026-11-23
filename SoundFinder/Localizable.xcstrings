@@ -1349,6 +1349,26 @@
         }
       }
     },
+    "All Instruments (%lld)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutti gli strumenti (%lld)"
+          }
+        }
+      }
+    },
+    "All Packs (%lld)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutti i pack (%lld)"
+          }
+        }
+      }
+    },
     "All Sounds" : {
       "localizations" : {
         "it" : {
@@ -1585,6 +1605,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Qualsiasi %@"
+          }
+        }
+      }
+    },
+    "Apple Intelligence could not answer: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence non ha potuto rispondere: %@"
+          }
+        }
+      }
+    },
+    "Apple Intelligence could not make rules from “%@”. Try other words, or make the list by hand." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence non è riuscita a creare regole da “%@”. Prova con altre parole, o crea la lista a mano."
+          }
+        }
+      }
+    },
+    "Apple Intelligence makes the rules from what you write, on this Mac" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence crea le regole da quello che scrivi, su questo Mac"
+          }
+        }
+      }
+    },
+    "Apple Intelligence turned your description into these words, on this Mac" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Intelligence ha trasformato la tua descrizione in queste parole, su questo Mac"
           }
         }
       }
@@ -1895,6 +1955,16 @@
         }
       }
     },
+    "Bass" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Basso"
+          }
+        }
+      }
+    },
     "Before anything happens, the import sheet shows how many files there are, which are already in the library and which look wrong." : {
       "localizations" : {
         "it" : {
@@ -1965,6 +2035,16 @@
         }
       }
     },
+    "Brass" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottoni"
+          }
+        }
+      }
+    },
     "Bridge at %.1f BPM%@" : {
       "localizations" : {
         "it" : {
@@ -1993,6 +2073,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Browser: generi, artisti e album"
+          }
+        }
+      }
+    },
+    "Browser: instruments, loops and one-shots, packs" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browser: strumenti, loop e one-shot, pack"
           }
         }
       }
@@ -2255,6 +2345,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cinema"
+          }
+        }
+      }
+    },
+    "Clap" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clap"
           }
         }
       }
@@ -2751,6 +2851,16 @@
         }
       }
     },
+    "Cymbal" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Piatto"
+          }
+        }
+      }
+    },
     "DC offset" : {
       "localizations" : {
         "it" : {
@@ -2811,6 +2921,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Decidi dopo"
+          }
+        }
+      }
+    },
+    "Decided" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deciso"
           }
         }
       }
@@ -3073,6 +3193,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Trascina sulla waveform per selezionare una parte e ascoltarla; clicca per spostare il cursore. Lo slider vicino alla waveform la mescola con lo spettrogramma."
+          }
+        }
+      }
+    },
+    "Drums" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batteria"
           }
         }
       }
@@ -3465,6 +3595,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esporta…"
+          }
+        }
+      }
+    },
+    "FX" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FX"
           }
         }
       }
@@ -4121,6 +4261,16 @@
         }
       }
     },
+    "Guitar" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chitarra"
+          }
+        }
+      }
+    },
     "Heard: “%@”" : {
       "localizations" : {
         "it" : {
@@ -4137,6 +4287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Calore"
+          }
+        }
+      }
+    },
+    "Hi-Hat" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Charleston"
           }
         }
       }
@@ -4455,6 +4615,16 @@
         }
       }
     },
+    "Instrument" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strumento"
+          }
+        }
+      }
+    },
     "Integrated" : {
       "localizations" : {
         "it" : {
@@ -4597,12 +4767,42 @@
         }
       }
     },
+    "Key: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tonalità: %@"
+          }
+        }
+      }
+    },
+    "Keys" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tastiere"
+          }
+        }
+      }
+    },
     "Keywords" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Parole chiave"
+          }
+        }
+      }
+    },
+    "Kick" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cassa"
           }
         }
       }
@@ -4645,6 +4845,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Latitudine"
+          }
+        }
+      }
+    },
+    "Lead" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lead"
           }
         }
       }
@@ -4899,6 +5109,16 @@
         }
       }
     },
+    "Listened to %@ samples: %@ instruments heard" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ascoltati %1$@ campioni: %2$@ strumenti riconosciuti"
+          }
+        }
+      }
+    },
     "Listened to %@ sounds: %@ sound like music" : {
       "localizations" : {
         "it" : {
@@ -4909,12 +5129,32 @@
         }
       }
     },
+    "Listening for instruments" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ascolto degli strumenti"
+          }
+        }
+      }
+    },
     "Listening for music" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ascolto della musica"
+          }
+        }
+      }
+    },
+    "Listening paused after %@ of %@ samples" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ascolto in pausa dopo %1$@ di %2$@ campioni"
           }
         }
       }
@@ -5097,12 +5337,32 @@
         }
       }
     },
+    "Loop or One-Shot" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loop o one-shot"
+          }
+        }
+      }
+    },
     "Loop the sound, or the selected section" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ripeti il suono o la sezione selezionata"
+          }
+        }
+      }
+    },
+    "Loops and One-Shots" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loop e one-shot"
           }
         }
       }
@@ -5211,12 +5471,32 @@
         }
       }
     },
+    "Major" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maggiore"
+          }
+        }
+      }
+    },
     "Make an invitation and send them the code; they paste it in Online ▸ Connect to a Shared Library. To share outside your home network, install Tailscale on both Macs." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Crea un invito e manda il codice: l'altra persona lo incolla in Online ▸ Collegati a una libreria condivisa. Per condividere fuori dalla rete di casa, installa Tailscale su tutti e due i Mac."
+          }
+        }
+      }
+    },
+    "Make the Rules" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea le regole"
           }
         }
       }
@@ -5363,6 +5643,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mini player: una piccola finestra di ascolto che resta sopra le altre (⇧⌘D)"
+          }
+        }
+      }
+    },
+    "Minor" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minore"
           }
         }
       }
@@ -5669,6 +5959,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nuova lista smart"
+          }
+        }
+      }
+    },
+    "New Smart List from a Sentence" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova lista smart da una frase"
+          }
+        }
+      }
+    },
+    "New Smart List from a Sentence…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova lista smart da una frase…"
           }
         }
       }
@@ -6235,6 +6545,16 @@
         }
       }
     },
+    "Off: As Recorded" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spenta: come registrato"
+          }
+        }
+      }
+    },
     "Off: the files are listed and searchable right away; choose Analyze Now later, for a selection or the whole folder" : {
       "comment" : "A description of the \"Analyze Now\" toggle.",
       "isCommentAutoGenerated" : true,
@@ -6295,6 +6615,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Un file alla volta, sui core ad alta efficienza: lenta, ma il Mac resta fresco e la batteria dura."
+          }
+        }
+      }
+    },
+    "One-Shot" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "One-shot"
           }
         }
       }
@@ -6597,6 +6927,26 @@
         }
       }
     },
+    "Pack" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pack"
+          }
+        }
+      }
+    },
+    "Pad" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pad"
+          }
+        }
+      }
+    },
     "Paste the invitation code your friend sent you. Their Mac must be on with SoundFinder open, and you both on Tailscale (or the same network)." : {
       "localizations" : {
         "it" : {
@@ -6623,6 +6973,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pausa"
+          }
+        }
+      }
+    },
+    "Percussion" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Percussioni"
           }
         }
       }
@@ -6973,6 +7333,16 @@
         }
       }
     },
+    "Project key: samples with a known key are heard in it (the files are not changed)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tonalità del progetto: i campioni con una tonalità nota si ascoltano in questa (i file non cambiano)"
+          }
+        }
+      }
+    },
     "Proposals come from names, folders and, with Full analysis, from listening. Settings ▸ Automation decides which ones are made." : {
       "localizations" : {
         "it" : {
@@ -7009,6 +7379,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Proposte in attesa della tua decisione"
+          }
+        }
+      }
+    },
+    "Proposed: confirm it in Import ▸ Review, or right-click ▸ Instrument" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proposto: confermalo in Importa ▸ Revisione, o clic destro ▸ Strumento"
           }
         }
       }
@@ -7885,6 +8265,16 @@
         }
       }
     },
+    "Say which sounds, in your own words (“house tracks between 120 and 126 BPM in A minor”). Apple Intelligence makes the rules on this Mac; you see them before the list is saved." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrivi quali suoni, con parole tue (“brani house tra 120 e 126 BPM in La minore”). Apple Intelligence crea le regole su questo Mac; le vedi prima che la lista sia salvata."
+          }
+        }
+      }
+    },
     "Scale" : {
       "localizations" : {
         "it" : {
@@ -7923,6 +8313,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Scansioni, tag, tipi, proposte ed errori, con Annulla dove si può. Spento, non si registra niente e le modifiche non si annullano dal log."
+          }
+        }
+      }
+    },
+    "Scene" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scena"
           }
         }
       }
@@ -8033,6 +8433,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ricerca dei file mancanti"
+          }
+        }
+      }
+    },
+    "Searching for: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerco: %@"
           }
         }
       }
@@ -8511,6 +8921,16 @@
         }
       }
     },
+    "Snare" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rullante"
+          }
+        }
+      }
+    },
     "Solo" : {
       "localizations" : {
         "it" : {
@@ -8955,6 +9375,16 @@
         }
       }
     },
+    "Strings" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archi"
+          }
+        }
+      }
+    },
     "Studio" : {
       "localizations" : {
         "it" : {
@@ -9031,6 +9461,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sync"
+          }
+        }
+      }
+    },
+    "Synth" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synth"
           }
         }
       }
@@ -9127,6 +9567,16 @@
         }
       }
     },
+    "Take" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Take"
+          }
+        }
+      }
+    },
     "Take the decided sounds off the bench: kept ones stay in the library, discarded ones stay hidden" : {
       "localizations" : {
         "it" : {
@@ -9163,6 +9613,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Take dai silenzi"
+          }
+        }
+      }
+    },
+    "Takes the decision back: SoundFinder's proposal is used again" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toglie la decisione: torna la proposta di SoundFinder"
           }
         }
       }
@@ -10155,6 +10615,16 @@
         }
       }
     },
+    "Vocal" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voce"
+          }
+        }
+      }
+    },
     "WAV, 24-bit" : {
       "localizations" : {
         "it" : {
@@ -10329,6 +10799,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Con Match acceso, ogni suono va a questa loudness, con i true peak sotto −1 dBTP. Lo usano anche le esportazioni renderizzate."
+          }
+        }
+      }
+    },
+    "Woodwind" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legni"
           }
         }
       }

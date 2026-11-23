@@ -70,6 +70,7 @@ private func testCrashReports(_ ctx: Context) async throws {
     try Data("old".utf8).write(to: old)
     try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3_600)], ofItemAtPath: old.path)
     try Data("other".utf8).write(to: dir.appendingPathComponent("Logic Pro-2026.ips"))
+    try Data("tests".utf8).write(to: dir.appendingPathComponent("SoundFinderTests-2026-01-02.ips"))
 
     check(CrashReports.unseen(defaults, in: dir) == nil, "the first launch only starts counting")
     equal(CrashReports.newest(in: dir, after: .distantPast)?.lastPathComponent, old.lastPathComponent, "only this application's reports")

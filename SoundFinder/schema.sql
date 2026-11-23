@@ -79,6 +79,15 @@ CREATE TABLE IF NOT EXISTS sounds (
     genre         TEXT    NOT NULL DEFAULT '',
     loop_hint     INTEGER NOT NULL DEFAULT 0,
     year          INTEGER,                     -- release year from the tags; NULL = not known
+    -- Studio: what plays in a sample (`Instrument`). instrument is the user's decision ('' = not decided);
+    -- instrument_guess the proposal that places it until then; instrument_heard the version of Apple's classifier
+    -- that listened to it (0 = not listened to).
+    instrument    TEXT    NOT NULL DEFAULT '',
+    instrument_guess TEXT NOT NULL DEFAULT '',
+    instrument_heard INTEGER NOT NULL DEFAULT 0,
+    -- Cinema: scene and take of a recording from the set (iXML, BWF description).
+    scene         TEXT    NOT NULL DEFAULT '',
+    take          TEXT    NOT NULL DEFAULT '',
     -- Music: 'track' (the Club room) or 'sample' (the Studio room). music_role is the user's decision ('' = not
     -- decided); music_role_guess is the app's proposal from the metadata, which places the sound until then
     -- ('' = not worked out yet).
@@ -133,25 +142,27 @@ CREATE VIRTUAL TABLE IF NOT EXISTS sounds_fts USING fts5(
     artist,
     album,
     genre,
+    scene,
+    take,
     content='sounds',
     content_rowid='id',
     tokenize='unicode61 remove_diacritics 2'
 );
 
 CREATE TRIGGER IF NOT EXISTS sounds_ai AFTER INSERT ON sounds BEGIN
-    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
-    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre);
+    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre, new.scene, new.take);
 END;
 CREATE TRIGGER IF NOT EXISTS sounds_ad AFTER DELETE ON sounds BEGIN
-    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
-    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre);
+    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre, old.scene, old.take);
 END;
 CREATE TRIGGER IF NOT EXISTS sounds_au
-AFTER UPDATE OF file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre ON sounds BEGIN
-    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
-    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre);
-    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre)
-    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre);
+AFTER UPDATE OF file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take ON sounds BEGIN
+    INSERT INTO sounds_fts(sounds_fts, rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+    VALUES ('delete', old.id, old.file_name, old.folders, old.library, old.title, old.description, old.designer, old.keywords, old.source, old.licence, old.microphone, old.location, old.gear, old.artist, old.album, old.genre, old.scene, old.take);
+    INSERT INTO sounds_fts(rowid, file_name, folders, library, title, description, designer, keywords, source, licence, microphone, location, gear, artist, album, genre, scene, take)
+    VALUES (new.id, new.file_name, new.folders, new.library, new.title, new.description, new.designer, new.keywords, new.source, new.licence, new.microphone, new.location, new.gear, new.artist, new.album, new.genre, new.scene, new.take);
 END;
 
 -- Every indexed word with its document count; used for "Did you mean" suggestions.
@@ -238,7 +249,7 @@ CREATE TABLE IF NOT EXISTS sound_text_embeddings (
 CREATE TABLE IF NOT EXISTS suggestions (
     id              INTEGER PRIMARY KEY,
     sound_id        INTEGER NOT NULL REFERENCES sounds(id) ON DELETE CASCADE,
-    field           TEXT    NOT NULL,        -- 'kind', 'tag', 'category', 'role' (Music: track or sample)
+    field           TEXT    NOT NULL,        -- 'kind', 'tag', 'category', 'role' (Music: track or sample), 'instrument'
     value           TEXT    NOT NULL,
     confidence      REAL    NOT NULL,        -- 0...1
     source          TEXT    NOT NULL,        -- what proposed it: 'folder-names', 'ucs-filename', a model name…
@@ -354,4 +365,4 @@ CREATE TABLE IF NOT EXISTS regions (
 );
 CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
 
-PRAGMA user_version = 22;
+PRAGMA user_version = 23;

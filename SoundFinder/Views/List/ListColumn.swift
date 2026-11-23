@@ -5,8 +5,6 @@ struct ListColumn {
     enum Kind {
         /// Play and star.
         case controls
-        /// Colour label dot.
-        case label
         /// Icon, name, "Missing" marker.
         case name
         case rating
@@ -37,7 +35,9 @@ struct ListColumn {
     /// What a text cell says.
     var text: (Sound, LibraryViewModel) -> String = { _, _ in "" }
     /// What its tooltip says, when more than the cell shows.
-    var tooltip: ((Sound) -> String?)?
+    var tooltip: ((Sound, LibraryViewModel) -> String?)?
+    /// A text cell's own colour (nil: the column's usual one).
+    var color: ((Sound, LibraryViewModel) -> NSColor?)?
 
     /// Dates the way the Finder lists them.
     private static let dateTime: DateFormatter = {
@@ -79,10 +79,6 @@ struct ListColumn {
         controls.canHide = false
         columns.append(controls)
 
-        var label = ListColumn(id: "label", title: String(localized: "Label"), kind: .label, width: .fixed(46))
-        label.alignment = .center
-        columns.append(label)
-
         var name = ListColumn(id: "name", title: String(localized: "Name"), kind: .name, width: .flexible(min: 130, ideal: 260, grows: true))
         name.canHide = false
         columns.append(name)
@@ -110,7 +106,7 @@ struct ListColumn {
         instrument.alignment = .center
         instrument.hiddenByDefault = true
         instrument.text = { sound, _ in sound.instrument?.title ?? "" }
-        instrument.tooltip = { sound in
+        instrument.tooltip = { sound, _ in
             guard sound.instrument != nil else { return nil }
             return sound.instrumentDecided ? String(localized: "Decided") : String(localized: "Proposed: confirm it in Import ▸ Review, or right-click ▸ Instrument")
         }
@@ -165,14 +161,14 @@ struct ListColumn {
         var channels = ListColumn(id: "channels", title: String(localized: "Channels"), kind: .text, width: .fixed(68))
         channels.alignment = .center
         channels.text = { sound, _ in sound.channelLabel }
-        channels.tooltip = { sound in sound.channelDetail.isEmpty ? nil : sound.channelDetail }
+        channels.tooltip = { sound, _ in sound.channelDetail.isEmpty ? nil : sound.channelDetail }
         columns.append(channels)
 
         var sampleFormat = ListColumn(id: "sampleFormat", title: String(localized: "Sample Format"), kind: .text, width: .fixed(96))
         sampleFormat.alignment = .center
         sampleFormat.monospacedDigit()
         sampleFormat.text = { sound, _ in sound.sampleFormatShort }
-        sampleFormat.tooltip = { sound in sound.sampleFormat.isEmpty ? nil : sound.sampleFormat }
+        sampleFormat.tooltip = { sound, _ in sound.sampleFormat.isEmpty ? nil : sound.sampleFormat }
         columns.append(sampleFormat)
 
         var size = ListColumn(id: "size", title: String(localized: "Size"), kind: .text, width: .fixed(76))
@@ -211,7 +207,7 @@ struct ListColumn {
         uses.alignment = .center
         uses.monospacedDigit()
         uses.text = { sound, _ in sound.uses > 0 ? String(sound.uses) : "" }
-        uses.tooltip = { sound in
+        uses.tooltip = { sound, _ in
             guard sound.uses > 0 else { return nil }
             let last = sound.lastUsed.map { dateTime.string(from: $0) } ?? ""
             return String(localized: "Used \(sound.uses) times (Open in, dragged out, exported); last on \(last)")
@@ -240,7 +236,7 @@ struct ListColumn {
             if let name = music.key { parts.append([name, music.camelot].compactMap { $0 }.joined(separator: " ")) }
             return parts.joined(separator: " · ")
         }
-        bpm.tooltip = { sound in
+        bpm.tooltip = { sound, _ in
             guard let music = sound.music else { return nil }
             var lines: [String] = []
             if music.bpm != nil {
@@ -254,10 +250,30 @@ struct ListColumn {
         }
         columns.append(bpm)
 
+        // Club: whether the DJ players chosen play it (DJDevices.swift): a tick, or a cross with how many cannot.
+        var players = ListColumn(id: "players", title: String(localized: "Players"), kind: .text, width: .fixed(64))
+        players.alignment = .center
+        players.hiddenByDefault = true
+        players.text = { sound, library in
+            guard !library.djDevices.isEmpty else { return "" }
+            let failing = DJCompatibility.failures(sound, on: library.djDevices).count
+            return failing == 0 ? "✓" : failing == library.djDevices.count ? "✕" : "✕ \(failing)"
+        }
+        players.color = { sound, library in
+            library.djDevices.isEmpty ? nil : DJCompatibility.failures(sound, on: library.djDevices).isEmpty ? .systemGreen : .systemRed
+        }
+        players.tooltip = { sound, library in
+            guard !library.djDevices.isEmpty else { return String(localized: "Choose your DJ players with the Players button above the list") }
+            let failing = DJCompatibility.failures(sound, on: library.djDevices)
+            if failing.isEmpty { return String(localized: "Plays on \(library.djDevices.map(\.name).joined(separator: ", "))") }
+            return failing.map { "\($0.device.name): \($0.problems.map(DJCompatibility.describe).joined(separator: ", "))" }.joined(separator: "\n")
+        }
+        columns.append(players)
+
         var quality = ListColumn(id: "quality", title: String(localized: "Quality"), kind: .text, width: .flexible(min: 70, ideal: 140, grows: false))
         quality.hiddenByDefault = true
         quality.text = { sound, _ in sound.qualityText }
-        quality.tooltip = { sound in
+        quality.tooltip = { sound, _ in
             guard let music = sound.music else { return nil }
             let top = music.cutoff.map { String(format: String(localized: "Content stops at %.1f kHz"), $0 / 1_000) } ?? String(localized: "Content up to the top")
             return [top, String(format: String(localized: "DC offset %.4f"), music.dcOffset)].joined(separator: " · ")

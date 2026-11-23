@@ -37,7 +37,7 @@ struct ReviewView: View {
 
             HStack(spacing: 10) {
                 Text("Sure enough from")
-                Slider(value: $threshold, in: 0.5...1, step: 0.05).frame(width: 160)
+                ResettableSlider(value: $threshold, in: 0.5...1, step: 0.05, reset: 0.85).frame(width: 160)
                 Text("\(Int(threshold * 100))%").monospacedDigit().frame(width: 40, alignment: .leading)
                 Spacer()
                 Button(confident == 1 ? "Confirm 1 Proposal" : "Confirm \(ListText.count(confident)) Proposals") {
@@ -121,6 +121,7 @@ private enum BlockAction {
 private struct BlockRow: View {
     let block: ReviewBlock
     let act: (BlockAction) -> Void
+    @Environment(\.library) private var library
 
     private var place: String {
         switch block.scope {
@@ -143,6 +144,13 @@ private struct BlockRow: View {
                     }
                     if block.field == .role, let role = MusicRole(rawValue: block.value) {
                         Image(systemName: role == .track ? Room.club.symbol : Room.studio.symbol).foregroundStyle(.secondary)
+                    }
+                    if block.field == .cover, let url = library.coverURL(block.value), let picture = NSImage(contentsOf: url) {
+                        Image(nsImage: picture)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 28, height: 28)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
                     }
                     Text(value).lineLimit(1)
                 }

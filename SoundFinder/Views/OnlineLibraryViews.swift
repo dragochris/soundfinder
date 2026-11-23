@@ -172,6 +172,8 @@ struct OnlineLibrarySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var address: String
+    /// The rooms of a suggestion picked; a typed address shows in every room.
+    @State private var rooms: [String]?
 
     init(online: OnlineLibrary) {
         original = online
@@ -198,6 +200,7 @@ struct OnlineLibrarySheet: View {
                             Button {
                                 name = suggestion.name
                                 address = suggestion.url.absoluteString
+                                rooms = suggestion.rooms
                             } label: {
                                 HStack {
                                     Image(systemName: "globe").foregroundStyle(.secondary)
@@ -227,6 +230,7 @@ struct OnlineLibrarySheet: View {
                     var online = original
                     online.url = url
                     online.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? (url.host ?? url.absoluteString) : name
+                    if isNew { online.rooms = rooms }
                     library.saveOnlineLibrary(online)
                     dismiss()
                 }

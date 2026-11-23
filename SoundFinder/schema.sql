@@ -92,7 +92,10 @@ CREATE TABLE IF NOT EXISTS sounds (
     -- decided); music_role_guess is the app's proposal from the metadata, which places the sound until then
     -- ('' = not worked out yet).
     music_role    TEXT    NOT NULL DEFAULT '',
-    music_role_guess TEXT NOT NULL DEFAULT ''
+    music_role_guess TEXT NOT NULL DEFAULT '',
+    -- A cover kept by SoundFinder (found online or chosen in Get Info): a file name in the Covers folder beside the
+    -- catalogue, shown instead of the one in the audio file. '' = none.
+    cover         TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sounds_root ON sounds(root_id);
 CREATE INDEX IF NOT EXISTS idx_sounds_fingerprint ON sounds(fingerprint) WHERE fingerprint != '';
@@ -215,6 +218,13 @@ CREATE TABLE IF NOT EXISTS clap_vectors (
     vector      BLOB
 );
 
+-- Club tracks already looked up online for their genre, year, album and cover (TrackInfo.swift), so each is asked
+-- about once; what was found waits in suggestions.
+CREATE TABLE IF NOT EXISTS track_lookups (
+    sound_id    INTEGER PRIMARY KEY REFERENCES sounds(id) ON DELETE CASCADE,
+    looked_at   REAL    NOT NULL
+);
+
 -- Loudness and level of the whole file (LoudnessMeter.swift) and its spectral centroid. NULL loudness
 -- means silence (nothing above the -70 LUFS gate); `failed` = the file could not be read, not retried
 -- until it changes. A row older than LoudnessAnalyzer.version or the file is recomputed.
@@ -259,7 +269,8 @@ CREATE TABLE IF NOT EXISTS sound_text_embeddings (
 CREATE TABLE IF NOT EXISTS suggestions (
     id              INTEGER PRIMARY KEY,
     sound_id        INTEGER NOT NULL REFERENCES sounds(id) ON DELETE CASCADE,
-    field           TEXT    NOT NULL,        -- 'kind', 'tag', 'category', 'role' (Music: track or sample), 'instrument'
+    field           TEXT    NOT NULL,        -- 'kind', 'tag', 'category', 'role' (Music: track or sample), 'instrument',
+                                             -- 'genre', 'year', 'album', 'cover' (a file in Covers) found online
     value           TEXT    NOT NULL,
     confidence      REAL    NOT NULL,        -- 0...1
     source          TEXT    NOT NULL,        -- what proposed it: 'folder-names', 'ucs-filename', a model name…
@@ -375,4 +386,19 @@ CREATE TABLE IF NOT EXISTS regions (
 );
 CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
 
-PRAGMA user_version = 24;
+-- What was imported (Import's history): when, its name (the folder's, or "12 files"), where it came from, and which
+-- sounds came in. Where they went is worked out from the sounds as they are now.
+CREATE TABLE IF NOT EXISTS imports (
+    id          INTEGER PRIMARY KEY,
+    date        REAL    NOT NULL,
+    title       TEXT    NOT NULL,
+    source      TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS import_sounds (
+    import_id   INTEGER NOT NULL REFERENCES imports(id) ON DELETE CASCADE,
+    sound_id    INTEGER NOT NULL REFERENCES sounds(id) ON DELETE CASCADE,
+    PRIMARY KEY (import_id, sound_id)
+);
+CREATE INDEX IF NOT EXISTS import_sounds_sound ON import_sounds(sound_id);
+
+PRAGMA user_version = 26;

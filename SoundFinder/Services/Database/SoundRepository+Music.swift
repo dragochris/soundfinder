@@ -3,7 +3,9 @@ import Foundation
 // The music analysis: which sounds of type Music wait for it, what it found, and the same track in several files.
 nonisolated extension SoundRepository {
     /// Sounds of type Music (their own or their folder's) not analysed since they last changed, in these folders.
-    func pendingMusicAnalysis(rootIDs: Set<Int64>) throws -> [(id: Int64, path: String, modified: Double)] {
+    /// `retryFailed`: also the files that could not be read last time (a disk that was not there, a permission not
+    /// given yet: 4 770 tracks of the development library had failed so, and read well later).
+    func pendingMusicAnalysis(rootIDs: Set<Int64>, retryFailed: Bool = false) throws -> [(id: Int64, path: String, modified: Double)] {
         guard !rootIDs.isEmpty else { return [] }
         let roots = rootIDs.map(String.init).joined(separator: ",")
         return try db.query(
@@ -11,10 +13,10 @@ nonisolated extension SoundRepository {
             SELECT s.id, s.path, s.file_mtime FROM sounds s
             LEFT JOIN music_analysis m ON m.sound_id = s.id
             WHERE s.missing = 0 AND s.hidden = 0 AND s.kind = 'music' AND s.root_id IN (\(roots))
-              AND (m.sound_id IS NULL OR m.version != ? OR m.file_mtime != s.file_mtime)
+              AND (m.sound_id IS NULL OR m.version != ? OR m.file_mtime != s.file_mtime OR (? AND m.failed = 1))
             ORDER BY s.id
             """,
-            [.int(Int64(MusicAnalyzer.version))]
+            [.int(Int64(MusicAnalyzer.version)), .int(retryFailed ? 1 : 0)]
         ) { (id: $0.int(0), path: $0.text(1), modified: $0.double(2)) }
     }
 

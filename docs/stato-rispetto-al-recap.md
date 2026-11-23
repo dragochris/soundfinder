@@ -381,3 +381,130 @@ Restano chiavette ed eventi, da provare con le tue chiavette.
   finestra su 40 suoni copiati (analisi, Find Similar, ricerca descrittiva, CLAP spento). **Non provato a mano** nella
   finestra: la pagina delle impostazioni e il download completo dall'app.
 - In inglese: le frasi in italiano passano da Apple Intelligence; senza, CLAP riceve l'italiano e capisce meno.
+
+## Richieste del 23/11/2026, fase 1: correzioni e ritocchi
+
+- **BPM e chiave mancanti**: 4 770 brani (crucial_ssd, ALAC e mp3) erano segnati "illeggibili" da un'analisi fatta quando
+  il disco o il permesso mancavano, e non venivano più riprovati; oggi si leggono. Ora i file falliti si riprovano una
+  volta a ogni avvio dell'app. Altri 1 265 brani aspettavano solo l'analisi.
+- **Ordinare il Club** per artista, album, genere e anno (e Studio per strumento e pack, Cinema per scena e take): le
+  colonne non erano nell'elenco di quelle ordinabili.
+- **Menu delle colonne** (tasto destro sui titoli): in alto le colonne della stanza, le altre in Musica, Descrizione,
+  Suono, Registrazione e File.
+- **Label**: colora tutta la riga; la colonna Label non c'è più.
+- **Player**: resta aperto; "Nascondi automaticamente il player" (Impostazioni ▸ Generali e pulsante a destra della barra
+  di stato) lo chiude 30 secondi dopo l'ultimo uso, come il Dock.
+- **Loudness**: il cursore segue la riproduzione e i clic, anche a riproduzione ferma.
+- **Slider**: doppio clic per tornare al valore di partenza (mix forma d'onda/spettrogramma, zoom, livello di Match
+  Loudness, soglia di Review, fade, angoli del binaurale), come il fader.
+- **Sidebar delle stanze**: niente "Recently Added" (in Import resta "Arrivati"); sotto la stanza, "All Sounds" con
+  tutti i suoni di ogni stanza.
+- **Plug-in**: si sceglie per tipo (EQ, Dinamica, Riverbero, Misuratori e analisi…; su questo Mac 25 effetti su 199
+  dichiarano un tipo, gli altri si riconoscono dal nome; 55 restano in Altro, quasi tutti strumenti creativi) o per
+  marca; appena scelto apre la sua finestra.
+- **Online**: Spotify, SoundCloud, YouTube Music, Apple Music, BandLab (Club), Splice (Studio), Artlist e Adobe Stock
+  Audio (Cinema e Club), Envato (ovunque), aggiunti una volta come siti; le loro API sono chiuse o a pagamento. Se si
+  ascoltano dentro l'app (protezione dell'audio di Spotify e Apple Music) è da provare.
+- Test: 1473 controlli, 0 errori. Non provato a mano nella finestra.
+- **Da fare**: fase 2 statistiche nella finestra Loudness; fase 3 scheda Info dei brani; fase 4 genere, anno e
+  copertina da Apple e Discogs; fase 5 Import (da rivedere insieme prima); fase 6 compatibilità con i lettori DJ.
+
+## Fase 2: statistiche nella finestra Loudness (23/11/2026)
+
+- Accanto al grafico, la tabella **Statistiche** come quella di RX, una colonna per canale: livello true peak, livello
+  di picco, RMS massimo e minimo (su 50 ms) e totale, campioni forse clippati (da −0,001 dBFS in su), DC offset; poi
+  loudness momentary e short-term massime, integrata e LRA. La lampadina accanto a un valore porta il cursore dove si
+  trova. Misurata nella stessa lettura del file della loudness (`WaveformStatistics`).
+- RMS: un'onda quadra a fondo scala è 0 dB, un seno −3 dB. Se RX è impostato su AES-17 mostra i valori RMS 3 dB più
+  alti: da confrontare con un tuo file.
+- Test: 1485 controlli, 0 errori (seno a metà scala con un tratto a fondo scala, DC costante, true peak tra i
+  campioni, suono più corto di 50 ms, silenzio). Non provato a mano nella finestra.
+
+## Fase 3: scheda Informazioni (23/11/2026)
+
+- **Informazioni** (⌘I, menu File, menu ⋯ o tasto destro; uno o più suoni), come in Apple Music: *Dettagli* per la
+  musica (titolo, artista, album, genere con i generi già nella libreria, anno, BPM, chiave), *Descrizione* (designer,
+  parole chiave, descrizione) e, per un solo suono, *Fonte e licenza*, *Registrazione* e *File* (dove si trova,
+  formato, durata, dimensione, date). Con più suoni i campi diversi mostrano "Misti" e si scrivono solo i campi
+  cambiati, su tutti. Prende il posto di "Edit Metadata…".
+- Una nuova scansione ora mantiene anche artista, album, genere e anno impostati a mano (prima li riscriveva dal file);
+  "Ripristina dal file" li riporta a quelli del file. Il file audio non viene mai modificato.
+- La copertina si vede in alto quando il file ne ha una; cambiarla arriva con la fase 4 (copertine da Apple).
+- Test: 1495 controlli, 0 errori. Non provato a mano nella finestra.
+
+## Fase 4: genere, anno, album e copertina da internet (23/11/2026)
+
+- **Impostazioni ▸ Automatismi ▸ Informazioni dei brani da internet** (spento all'inizio): per i brani del Club con un
+  artista a cui mancano genere, anno, album o copertina. Una domanda per album (o per brano, se non ha album): sulla
+  tua libreria circa 1.400 domande invece di 7.700 brani, una ogni 3 secondi (il limite di Apple), quindi circa 75
+  minuti. Si ferma con la Pausa dell'analisi.
+- Fonti: ricerca iTunes di Apple (gratuita, senza account, negozio americano quindi generi in inglese) e, con il tuo
+  token personale, Discogs. Si inviano solo l'artista e il nome dell'album o del brano. Con entrambe: genere dallo
+  stile di Discogs (Deep House invece di Dance), anno da Discogs (uscita originale), album e copertina da Apple
+  (600 pixel). Se il file ha già una copertina non se ne cerca un'altra.
+- Ciò che viene trovato va in **Revisione** come proposte, solo per i campi che mancano; una corrispondenza esatta è al
+  95 %, quindi si conferma insieme alle altre sicure. Le copertine proposte si vedono come miniatura. Accettare si può
+  annullare e una nuova scansione lo mantiene. I file audio non vengono mai modificati.
+- Ogni brano si cerca una volta; "Cerca di nuovo per ogni brano" ricomincia (per esempio dopo aver messo il token
+  Discogs). Un token sbagliato o un blocco di rete fermano la ricerca e lo scrivono nel registro.
+- **Informazioni** ▸ *Copertina*: "Scegli immagine…" (o trascina un'immagine sul riquadro) e "Usa quella del file".
+  Le copertine stanno nella cartella Covers accanto al catalogo. Il player le mostra.
+- Catalogo alla versione 25 (copertina conservata, brani già cercati).
+- Non deciso: le compilation ("Various Artists") si cercano per artista + album e spesso non si trovano.
+- Test: 1564 controlli, 0 errori. Non provato a mano nella finestra e senza richieste vere a Discogs (serve il tuo token).
+
+## Fase 5: Import come interfaccia sua, decisioni (23/11/2026)
+
+Rivista insieme prima di costruirla, come chiesto ("import non deve essere un elenco come studio, club e cinema ma
+proprio un interfaccia diversa"). Scelte:
+
+- **Forma: scrivania.** Una zona dove trascinare cartelle o file (con Scegli cartella… e Scegli file…), riquadri con i
+  conteggi (Arrivati, Da classificare, Revisione, Banco, Salute; File mancanti solo se ce ne sono) e le ultime
+  importazioni. Un clic su un riquadro apre la sua pagina dentro Import, con un pulsante per tornare alla scrivania.
+- **Anteprima dentro la pagina**: quella che oggi è una finestra (dove vanno i file, copia o sposta, doppioni, problemi,
+  tipo di ogni parte) prende il posto della scrivania finché non confermi.
+- **Da classificare resta un elenco** come ora (selezione multipla e menu Tipo).
+- **Aggiunte**: avviso quando colleghi la scheda di un registratore o una chiavetta con audio nuovo (con Importa), e
+  storico delle importazioni (quando, da dove, quanti suoni, in quale stanza; un clic li mostra).
+
+Costruita il 24/11/2026:
+- In Import non c'è più la barra laterale (il pulsante della barra laterale la mostra ancora): c'è la **scrivania** con
+  la zona dove trascinare o "Scegli cartelle o file…", le schede e chiavette con audio nuovo, i riquadri (Arrivati, Da
+  classificare, Revisione, Banco, Salute; File mancanti e Clip nascosti solo se ce ne sono) e le **ultime
+  importazioni** (quando, cosa, da dove, in quale stanza sono andati i suoni; un clic li elenca). Un riquadro apre la
+  sua pagina dentro Import; "Scrivania" nella barra degli strumenti torna indietro.
+- L'**anteprima** dell'importazione prende il posto della scrivania (da un'altra stanza la finestra passa a Import).
+- **Schede e chiavette**: quando colleghi un disco rimovibile o espellibile, i file audio che la libreria non ha (stesso
+  nome e dimensione) vengono contati; la scrivania li propone con "Importa…" o "Ignora", e un pallino su Import nella
+  barra delle stanze lo segnala. I dischi con dentro una cartella della libreria sono esclusi (il tuo crucial_ssd), e su
+  un disco grande si guardano solo i primi 20.000 elementi. "Ignora" vale finché non la ricolleghi.
+- Catalogo alla versione 26 (storico delle importazioni).
+- Provato senza finestra su una copia del catalogo: la scrivania si disegna, lo storico elenca i suoi suoni, "Scrivania"
+  torna indietro, l'anteprima si apre dentro Import e dopo la conferma si torna alla scrivania. Non provato con una
+  scheda vera (non ho potuto montare un'immagine disco di prova) e non provato a mano nella finestra.
+- Trovato e non toccato: importare una cartella sotto /tmp o /var registra 0 suoni ("Imported 0 sounds"), perché il
+  percorso scritto dalla scansione è /private/tmp; le tue cartelle non sono lì.
+
+## Fase 6: compatibilità con i lettori DJ (24/11/2026)
+
+- Nel Club, il pulsante **Lettori** sopra l'elenco: spunti i lettori su cui suonerai (Pioneer DJ CDJ-3000, CDJ-2000NXS2,
+  CDJ-2000NXS, CDJ-900NXS, CDJ-2000, CDJ-900, XDJ-1000MK2, XDJ-1000, XDJ-700, OPUS-QUAD, XDJ-XZ, XDJ-RX3, XDJ-RX2,
+  XDJ-RR, XDJ-RX; Denon DJ SC6000/SC6000M e gli altri lettori Engine).
+- La colonna **Lettori** mostra ✓ verde se tutti suonano il brano, ✕ rosso (con quanti non possono) se no; il tooltip
+  dice quale e perché: formato (FLAC e Apple Lossless non li leggono i lettori vecchi), frequenza (88,2/96 kHz solo
+  CDJ-3000, CDJ-2000NXS2 e OPUS-QUAD; fino a 192 kHz sugli Engine; 22,05 kHz su nessuno), bit (16 o 24; 32 sugli
+  Engine).
+- **Controlla per i lettori…** fa il conto per tutto l'elenco mostrato e guarda i dischi collegati: APFS o NTFS non li
+  legge nessuno; exFAT solo CDJ-3000, OPUS-QUAD, XDJ-XZ, XDJ-RX3 e gli Engine; Mac OS esteso non gli Engine tranne
+  SC6000. Suggerisce MS-DOS (FAT), che leggono tutti.
+- Fonti: manuali Pioneer (tabella github.com/joeselway/Pioneer-DJ-File-Formats), pagine specifiche ufficiali di CDJ-3000
+  e CDJ-2000NXS2, pagina "USB export" di rekordbox (file system), guida SC6000/SC5000 Engine e articolo Denon su HFS+.
+  Si assume il firmware più recente (FLAC sull'XDJ-XZ dal 2019).
+- Lasciati fuori perché non ho trovato i dati ufficiali: CDJ-3000X, XDJ-AZ, OMNIS-DUO.
+- Per distinguere AAC da Apple Lossless nei .m4a la scansione ora legge anche la profondità in bit di ALAC e FLAC: alla
+  prossima scansione ogni file viene riletto una volta (può durare un po'). Fino ad allora un .m4a conta come AAC.
+- Sulla tua libreria (7.745 brani): 542 FLAC non li suonano i lettori senza FLAC (CDJ-2000NXS, CDJ-900NXS, XDJ-RX2…);
+  i WAV sono a 44,1 o 48 kHz, quindi vanno bene ovunque; quanti dei 5.061 .m4a sono Apple Lossless si saprà dopo la
+  scansione.
+- Test: 1617 controlli, 0 errori. Non provato a mano nella finestra né con una chiavetta vera.
+

@@ -185,6 +185,23 @@ private func testMusicAnalyzerBrokenSamples(_ ctx: Context) async throws {
     check(MusicAnalyzer.similarity(reference, damaged) > 0.9, "one broken sample leaves the picture: \(MusicAnalyzer.similarity(reference, damaged))")
 }
 
+/// A file that could not be read is not tried again on every pass, but it is once each time the app runs: 4 770 tracks
+/// of the development library had failed while their disk or its permission was missing, and read well later.
+private func testMusicFailedRetried(_ ctx: Context) async throws {
+    let dir = try makeTempDirectory("music-retry")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let db = try DatabaseManager(url: dir.appendingPathComponent("library.sqlite"), schemaURL: ctx.schema)
+    let repo = SoundRepository(db: db)
+    try db.run("INSERT INTO library_roots(path, added_at) VALUES('/R', 1)")
+    for name in ["ok.wav", "failed.m4a"] {
+        try db.run("INSERT INTO sounds(root_id, path, file_name, format, file_size, file_mtime, added_at, kind) VALUES(1, ?, ?, 'wav', 1, 1, 1, 'music')",
+                   [.text("/R/\(name)"), .text(name)])
+    }
+    try repo.saveMusicAnalysis([(1, 1, MusicAnalyzer.Result(info: MusicInfo(bpm: 120), fingerprint: [])), (2, 1, nil)])
+    equal(try repo.pendingMusicAnalysis(rootIDs: [1]).count, 0, "a failed file waits")
+    equal(try repo.pendingMusicAnalysis(rootIDs: [1], retryFailed: true).map(\.id), [2], "until the run that tries the failed ones again")
+}
+
 private func testTempoAndKeyFromName(_ ctx: Context) async throws {
     func read(_ name: String) -> String {
         let found = MusicAnalyzer.tempoAndKey(inFileName: name)
@@ -266,6 +283,7 @@ let musicTests: [TestCase] = [
     ("music analyzer", testMusicAnalyzer),
     ("music analyzer at low sample rates", testMusicAnalyzerLowSampleRates),
     ("music analyzer with broken samples", testMusicAnalyzerBrokenSamples),
+    ("failed music files tried again", testMusicFailedRetried),
     ("tempo and key from the name", testTempoAndKeyFromName),
     ("music in the catalogue", testMusicCatalogue),
 ]

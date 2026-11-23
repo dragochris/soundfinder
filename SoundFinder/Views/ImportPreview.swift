@@ -1,13 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Shown before anything is imported (a folder, or files chosen or dropped): what it holds, where it goes, what is
-/// already in the library or looks wrong, the type of each part, and tags and recording details for all of it.
-/// Everything can be left as it is ("Decide later" keeps proposals waiting in Review).
-struct ImportSheet: View {
+/// Shown on Import's desk before anything is imported (a folder, or files chosen or dropped): what it holds, where it
+/// goes, what is already in the library or looks wrong, the type of each part, and tags and recording details for all
+/// of it. Everything can be left as it is ("Decide later" keeps proposals waiting in Review).
+struct ImportPreview: View {
     @State var plan: ImportPlan
     @Environment(\.library) private var library
-    @Environment(\.dismiss) private var dismiss
     @State private var showsProblems = false
 
     private enum Placement: Hashable { case inPlace, copy, move }
@@ -42,6 +41,7 @@ struct ImportSheet: View {
             header
             if plan.totalFiles == 0 {
                 Text("No audio files were found here.").foregroundStyle(.secondary)
+                Spacer()
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -53,34 +53,32 @@ struct ImportSheet: View {
                     }
                     .padding(.trailing, 6)
                 }
-                .frame(minHeight: 360, maxHeight: 560)
+                .frame(maxHeight: .infinity)
             }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     library.importPlan = nil
-                    dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 Button("Import and Review") {
                     var chosen = plan
                     chosen.review = true
                     Task { await library.performImport(chosen) }
-                    dismiss()
                 }
                 .disabled(plan.totalFiles == 0 || (plan.destination == .inPlace && !plan.canStayInPlace))
                 .help(Text("Then look at them one by one on the bench: keep, discard, cut into takes, before they are part of the library"))
                 Button(importTitle) {
                     let chosen = plan
                     Task { await library.performImport(chosen) }
-                    dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(plan.totalFiles == 0 || (plan.destination == .inPlace && !plan.canStayInPlace))
             }
         }
-        .padding()
-        .frame(width: 680)
+        .padding(20)
+        .frame(maxWidth: 760, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity)
     }
 
     private var importTitle: LocalizedStringKey {

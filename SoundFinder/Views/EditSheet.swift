@@ -38,10 +38,10 @@ struct EditSheet: View {
                 }
                 GridRow {
                     Text("Fade in")
-                    Slider(value: $recipe.fadeIn, in: 0...min(max(duration / 2, 0.01), 10)).frame(width: 140).gridCellColumns(2)
+                    ResettableSlider(value: $recipe.fadeIn, in: 0...min(max(duration / 2, 0.01), 10), reset: 0).frame(width: 140).gridCellColumns(2)
                     Text(String(format: "%.2f s", recipe.fadeIn)).monospacedDigit()
                     Text("Fade out")
-                    Slider(value: $recipe.fadeOut, in: 0...min(max(duration / 2, 0.01), 10)).frame(width: 140)
+                    ResettableSlider(value: $recipe.fadeOut, in: 0...min(max(duration / 2, 0.01), 10), reset: 0).frame(width: 140)
                     Text(String(format: "%.2f s", recipe.fadeOut)).monospacedDigit()
                 }
             }

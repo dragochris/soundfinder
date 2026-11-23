@@ -8,6 +8,8 @@ nonisolated struct OnlineLibrary: Codable, Identifiable, Hashable, Sendable {
     var url: URL
     /// A friend's shared SoundFinder library: their invite code (`ShareCode`); nil for websites and Freesound.
     var share: String?
+    /// The rooms it shows in (`Room.rawValue`); nil for every room.
+    var rooms: [String]?
 
     static let freesoundID = "freesound"
     static let freesound = OnlineLibrary(id: freesoundID, name: "Freesound", url: URL(string: "https://freesound.org")!)
@@ -15,14 +17,34 @@ nonisolated struct OnlineLibrary: Codable, Identifiable, Hashable, Sendable {
     var isFreesound: Bool { id == Self.freesoundID }
     var shareCode: ShareCode? { share.flatMap(ShareCode.init(text:)) }
 
-    init(id: String = UUID().uuidString, name: String, url: URL) {
+    init(id: String = UUID().uuidString, name: String, url: URL, rooms: [Room]? = nil) {
         self.id = id
         self.name = name
         self.url = url
+        self.rooms = rooms?.map(\.rawValue)
     }
 
+    /// Whether it is listed in `room` (Import, and All, list every one).
+    func shows(in room: Room) -> Bool {
+        room == .importing || rooms.map { $0.contains(room.rawValue) } ?? true
+    }
+
+    /// Music services for Club and stock libraries, put under Online once (their APIs are closed or paid, so they
+    /// open as websites with your own account). Removing one keeps it removed.
+    static let services: [OnlineLibrary] = [
+        ("Spotify", "https://open.spotify.com/", [Room.club]),
+        ("SoundCloud", "https://soundcloud.com/", [.club]),
+        ("YouTube Music", "https://music.youtube.com/", [.club]),
+        ("Apple Music", "https://music.apple.com/", [.club]),
+        ("BandLab", "https://www.bandlab.com/", [.club, .studio]),
+        ("Splice", "https://splice.com/sounds", [.studio]),
+        ("Artlist", "https://artlist.io/", [.cinema, .club]),
+        ("Adobe Stock Audio", "https://stock.adobe.com/audio", [.cinema, .club]),
+        ("Envato", "https://elements.envato.com/", nil),
+    ].map { OnlineLibrary(id: $0.1, name: $0.0, url: URL(string: $0.1)!, rooms: $0.2) }
+
     /// Libraries offered when adding one (any other address can be typed in).
-    static let suggestions: [OnlineLibrary] = [
+    static let suggestions: [OnlineLibrary] = services + [
         ("Free Sound Effects", "https://www.freesoundeffects.com/"),
         ("BigSoundBank", "https://bigsoundbank.com/"),
         ("Strata Sample 01", "https://www.audiokinetic.com/en/strata-library/sound-effects-collections/collection/strata-sample-01/"),
@@ -50,9 +72,15 @@ nonisolated struct OnlineLibrary: Codable, Identifiable, Hashable, Sendable {
 /// The websites added by the user (Freesound is always there), kept in the preferences.
 nonisolated enum OnlineLibraries {
     static func load(_ defaults: UserDefaults = .standard) -> [OnlineLibrary] {
-        guard let data = defaults.data(forKey: Prefs.onlineLibraries),
-              let saved = try? JSONDecoder().decode([OnlineLibrary].self, from: data) else { return [] }
-        return saved.filter { !$0.isFreesound }
+        var saved = (defaults.data(forKey: Prefs.onlineLibraries)).flatMap { try? JSONDecoder().decode([OnlineLibrary].self, from: $0) } ?? []
+        saved.removeAll { $0.isFreesound }
+        // the music services and stock libraries arrive once; after that the list is the person's
+        if !defaults.bool(forKey: Prefs.onlineServicesAdded) {
+            saved += OnlineLibrary.services.filter { service in !saved.contains { $0.url.host == service.url.host } }
+            save(saved, defaults)
+            defaults.set(true, forKey: Prefs.onlineServicesAdded)
+        }
+        return saved
     }
 
     static func save(_ libraries: [OnlineLibrary], _ defaults: UserDefaults = .standard) {

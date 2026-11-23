@@ -28,7 +28,7 @@ nonisolated struct EmbeddedMetadata: Equatable, Sendable {
 /// music tags of mp3, m4a and flac through Core Audio.
 nonisolated enum MetadataReader {
     /// Bump when the reader learns something new, so existing sounds are re-read on the next scan.
-    static let version = 7
+    static let version = 8   // 8: the bit depth of Apple Lossless and FLAC (DJ players)
 
     private static let maxTextLength = 2_000
 

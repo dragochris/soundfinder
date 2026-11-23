@@ -205,7 +205,7 @@ struct MixControl: View {
             Button { display.mix = 0 } label: { Image(systemName: "waveform") }
                 .help(Text("Waveform only"))
                 .accessibilityLabel(Text("Waveform only"))
-            Slider(value: Binding(get: { display.mix }, set: { display.mix = MixControl.snapped($0) }), in: 0...1)
+            ResettableSlider(value: Binding(get: { display.mix }, set: { display.mix = MixControl.snapped($0) }), in: 0...1, reset: 0)
                 .frame(width: width)
                 .help(Text("Waveform and spectrogram: both in the middle, one alone at each end"))
             Button { display.mix = 1 } label: { Image(systemName: "chart.bar.xaxis") }
@@ -269,7 +269,7 @@ struct HorizontalZoomBar: View {
                 .shortcut(.zoomOut)
                 .help(Text("Zoom out"))
                 .accessibilityLabel(Text("Zoom out"))
-            Slider(value: horizontal, in: 0...1)
+            ResettableSlider(value: horizontal, in: 0...1, reset: 0)
                 .frame(width: 110)
                 .disabled(display.duration <= 0)
                 .help(Text("Horizontal zoom"))
@@ -306,7 +306,7 @@ struct VerticalZoomBar: View {
             Image(systemName: "arrow.up.and.down").foregroundStyle(.secondary).font(.caption2)
                 .padding(.top, 24)
             GeometryReader { geometry in
-                Slider(value: vertical, in: 0...1)
+                ResettableSlider(value: vertical, in: 0...1, reset: 0)
                     .controlSize(.mini)
                     .frame(width: max(geometry.size.height, 10))
                     .rotationEffect(.degrees(-90))

@@ -181,6 +181,8 @@ nonisolated enum SoundKind: String, CaseIterable, Identifiable, Codable, Sendabl
 nonisolated enum SuggestionField: String, CaseIterable, Codable, Sendable {
     /// `role`: a Music sound is a track or a sample (`MusicRole`); `instrument`: what plays in a sample (`Instrument`).
     case kind, tag, category, role, instrument
+    /// A Club track's details found online (`TrackInfo`); `cover` is a file name in the Covers folder.
+    case genre, year, album, cover
 
     var title: String {
         switch self {
@@ -189,8 +191,15 @@ nonisolated enum SuggestionField: String, CaseIterable, Codable, Sendable {
         case .category: return String(localized: "Category")
         case .role: return String(localized: "Music")
         case .instrument: return String(localized: "Instrument")
+        case .genre: return String(localized: "Genre")
+        case .year: return String(localized: "Year")
+        case .album: return String(localized: "Album")
+        case .cover: return String(localized: "Cover")
         }
     }
+
+    /// Filled in online for tracks that lack them.
+    var isTrackInfo: Bool { [.genre, .year, .album, .cover].contains(self) }
 }
 
 nonisolated enum SuggestionStatus: Int, Sendable {
@@ -255,6 +264,17 @@ nonisolated enum UndoAction: Codable, Equatable, Sendable {
     case setTempoAndKey(soundID: Int64, bpm: Double?, key: String?)
     /// Put back the edit before ('' = none).
     case setEdit(soundID: Int64, recipe: String)
+    /// Put back the album, genre, year and cover before (and whether the details were edited).
+    case setTrackInfo([Int64: TrackInfoBefore])
+}
+
+/// A track's details before a proposal found online was accepted.
+nonisolated struct TrackInfoBefore: Codable, Equatable, Sendable {
+    var album: String
+    var genre: String
+    var year: Int?
+    var cover: String
+    var edited: Bool
 }
 
 /// One line of the operations log.

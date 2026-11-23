@@ -5,6 +5,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The reference for Find Similar: a library sound or a file dropped from Finder.
+/// The sounds Get Info shows: one, or several edited together.
+struct InfoTarget: Identifiable {
+    let sounds: [Sound]
+    var id: [Int64] { sounds.map(\.id) }
+}
+
 /// The last step of a progress reported from another thread, so that only real changes reach the interface.
 private nonisolated final class ProgressStep: @unchecked Sendable {
     var last = -1
@@ -199,6 +205,10 @@ final class LibraryViewModel {
     private(set) var isAnalysisPaused = false
     /// Set when a folder was chosen: the import sheet shows it.
     var importPlan: ImportPlan?
+    /// Import's history: the sounds of one import are listed.
+    private(set) var importFilter: SoundRepository.ImportRecord?
+    /// Cards and sticks connected with audio the library does not have yet, offered on Import's desk.
+    private(set) var newVolumes: [RemovableAudio.Found] = []
     private(set) var isPreparingImport = false
     private(set) var isEmbedding = false
     /// The jobs running now (scanning, analysing…), oldest first, and the last one to finish: the status bar
@@ -209,7 +219,8 @@ final class LibraryViewModel {
     /// Set to ask the user for a name; the app shows one alert for whichever prompt is set.
     var prompt: TextPrompt?
     /// The sound whose metadata editor is open.
-    var editingMetadata: Sound?
+    /// Get Info is open for these sounds.
+    var editingInfo: InfoTarget?
     /// Set to ask "Remove Missing Files?"; the app shows one confirmation for it.
     var isConfirmingRemoveMissing = false
     /// Proposals waiting for a decision, and whether their window is open.
@@ -344,13 +355,14 @@ final class LibraryViewModel {
         loadSharing()
         loadBench()
         proposeRoles()
-        if room == .importing && importPage == nil { showRecents = true }   // Import opens on what arrived
         AudioPlayer.shared.followsProjectKey = room == .studio
         // Library keys are "<root id>|<name>", which only mean something inside one catalogue.
         disabledLibraries = Set(UserDefaults.standard.stringArray(forKey: disabledLibrariesKey) ?? [])
         similarityIndex = nil
         embeddingIndex = [:]
         clapIndex = nil
+        trackInfoTask?.cancel()   // it was asking for the other catalogue
+        startWatchingVolumes()
         markCatalogChanged()
         refresh()
         updateWatcher()
@@ -486,7 +498,8 @@ final class LibraryViewModel {
         case .kind: return SoundKind(rawValue: value)?.title ?? value
         case .role: return MusicRole(rawValue: value).map { "\($0.title) (\($0 == .track ? Room.club.title : Room.studio.title))" } ?? value
         case .instrument: return Instrument(rawValue: value)?.title ?? value
-        case .tag, .category: return value
+        case .tag, .category, .genre, .year, .album: return value
+        case .cover: return String(localized: "Album cover")
         }
     }
 
@@ -684,6 +697,8 @@ final class LibraryViewModel {
             // loose files go into a library folder: the first one to begin with, changed in the sheet
             plan.destination = .copy(URL(fileURLWithPath: roots.first ?? FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0].path))
         }
+        // the preview takes Import's desk until it is confirmed or cancelled
+        if room != .importing { enter(.importing) } else { showImportDesk() }
         importPlan = plan
     }
 
@@ -796,6 +811,7 @@ final class LibraryViewModel {
                 try repository.setHidden(true, soundIDs: twins)
             }
             record("import", String(localized: "Imported \(ids.count) sounds from “\(plan.title)”"))
+            try repository.recordImport(title: plan.title, source: plan.url.path, soundIDs: ids)
             if plan.review {
                 let twins = Set(try repository.soundIDs(paths: skipped.map(\.path)))
                 sendToBench(ids.filter { !twins.contains($0) })
@@ -807,8 +823,60 @@ final class LibraryViewModel {
         updateWatcher()
         markCatalogChanged()
         refresh()
+        await recheckVolumes()
         await analyzePending()
         await embedPending()
+    }
+
+    // MARK: - Cards and sticks
+
+    @ObservationIgnored private var watchingVolumes = false
+
+    /// Looks at the cards and sticks connected now, and at each one connected later.
+    func startWatchingVolumes() {
+        guard !watchingVolumes else { return }
+        watchingVolumes = true
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] note in
+            guard let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            Task { @MainActor in await self?.checkVolume(volume) }
+        }
+        center.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { [weak self] note in
+            guard let volume = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            Task { @MainActor in self?.newVolumes.removeAll { $0.volume.standardizedFileURL == volume.standardizedFileURL } }
+        }
+        Task {
+            for volume in FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? [] {
+                await checkVolume(volume)
+            }
+        }
+    }
+
+    /// A card or stick with audio the library does not have yet goes on Import's desk.
+    private func checkVolume(_ volume: URL) async {
+        guard let repository, RemovableAudio.isRemovable(volume),
+              !RemovableAudio.holdsLibrary(volume, roots: (try? repository.rootPaths()) ?? []),
+              let known = try? repository.knownFileKeys() else { return }
+        let files = await Task.detached(priority: .utility) { RemovableAudio.newAudio(in: volume, known: known) }.value
+        newVolumes.removeAll { $0.volume == volume }
+        guard !files.isEmpty else { return }
+        let name = (try? volume.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? volume.lastPathComponent
+        newVolumes.append(RemovableAudio.Found(volume: volume, name: name ?? volume.lastPathComponent, files: files))
+    }
+
+    /// After an import: what came in from a card is no longer new.
+    private func recheckVolumes() async {
+        for found in newVolumes { await checkVolume(found.volume) }
+    }
+
+    /// Import's desk: the new audio of a card or stick goes to the import preview.
+    func importVolume(_ found: RemovableAudio.Found) async {
+        await prepareImport(found.files)
+    }
+
+    /// Not offered again until it is connected again.
+    func ignoreVolume(_ found: RemovableAudio.Found) {
+        newVolumes.removeAll { $0.id == found.id }
     }
 
     /// Makes the name-based proposals that are switched on for a folder (for its sounds added since
@@ -892,7 +960,7 @@ final class LibraryViewModel {
         !selectedTagIDs.isEmpty || !selectedCategoryIDs.isEmpty || starredOnly
             || !disabledLibraries.isDisjoint(with: libraries.map(\.key)) || selectedPlaylistID != nil || showHidden
             || showMissing || folderFilter != nil || showRecents || changeFilter != nil || suggestionFilter != nil || similarSource != nil
-            || kindFilter != nil || !facetSelection.isEmpty || unclassifiedOnly || compatibleSource != nil
+            || kindFilter != nil || !facetSelection.isEmpty || unclassifiedOnly || compatibleSource != nil || importFilter != nil
     }
 
     // MARK: - Loading
@@ -922,7 +990,7 @@ final class LibraryViewModel {
             showMissing: showMissing, folder: folderFilter, showRecents: showRecents,
             addedSince: changeFilter?.added, changedSince: changeFilter?.changed, healthSince: Prefs.healthSeenSince,
             suggestionFilter: suggestionFilter, playlistID: selectedPlaylistID, kind: kindFilter,
-            room: room == .importing || showsAllRooms ? nil : room, unclassifiedOnly: unclassifiedOnly,
+            room: room == .importing || showsAllRooms ? nil : room, unclassifiedOnly: unclassifiedOnly, importID: importFilter?.id,
             thesaurus: Prefs.thesaurusEnabled ? thesaurus : nil,
             wantsSpellingSuggestion: hasText && !Prefs.naturalLanguageEnabled)
         refreshTask?.cancel()
@@ -1416,8 +1484,11 @@ final class LibraryViewModel {
 
     /// Analyses sounds that have no up-to-date feature vector, a few at a time in the background.
     @ObservationIgnored private var lastAnalysisRefresh = Date.distantPast
+    /// The music files that failed were tried again in this run of the app.
+    @ObservationIgnored private var retriedFailedMusic = false
 
     func analyzePending() async {
+        lookUpTrackInfo()   // online, beside the analysis rather than after it
         guard let repository, !isAnalyzing else { return }
         var pending: [SoundRepository.PendingAnalysis]
         do { pending = try repository.pendingAnalysis() } catch {
@@ -1475,8 +1546,11 @@ final class LibraryViewModel {
         let roots = Set(rootPaths.filter {
             (try? repository.isEnabled(.analyzeMusic, rootID: $0.key)) == true && FileManager.default.fileExists(atPath: $0.value)
         }.keys)
-        guard let pending = try? repository.pendingMusicAnalysis(rootIDs: roots).filter({ !CloudFiles.isOnlineOnly($0.path) }),
+        // the files that could not be read are tried again once each time the app runs
+        let retry = !retriedFailedMusic
+        guard let pending = try? repository.pendingMusicAnalysis(rootIDs: roots, retryFailed: retry).filter({ !CloudFiles.isOnlineOnly($0.path) }),
               !pending.isEmpty else {
+            if retry { retriedFailedMusic = true }
             await listenForInstruments()
             return
         }
@@ -1510,6 +1584,7 @@ final class LibraryViewModel {
             ? String(localized: "Music analysis paused after \(ListText.count(done)) of \(ListText.count(pending.count)) sounds")
             : String(localized: "Analyzed \(ListText.count(done)) music sounds"))
         if done == pending.count {
+            if retry { retriedFailedMusic = true }
             isAnalyzing = false
             await listenForInstruments()
         }
@@ -1559,6 +1634,120 @@ final class LibraryViewModel {
             isAnalyzing = false
             await listenWithClap()
         }
+    }
+
+    // MARK: - DJ players
+
+    /// Club: the players the tracks are checked against (the Players column and Check for Players).
+    private(set) var djDevices = DJDevice.chosen(from: UserDefaults.standard.string(forKey: Prefs.djDevices) ?? "")
+    /// Check for Players is open.
+    var isCheckingPlayers = false
+
+    func setDJDevice(_ device: DJDevice, chosen: Bool) {
+        var ids = Set(djDevices.map(\.id))
+        if chosen { ids.insert(device.id) } else { ids.remove(device.id) }
+        UserDefaults.standard.set(ids.sorted().joined(separator: ","), forKey: Prefs.djDevices)
+        djDevices = DJDevice.chosen(from: ids.joined(separator: ","))
+        patchRevision &+= 1   // the Players column says it again
+    }
+
+    // MARK: - Track info from the internet
+
+    @ObservationIgnored private var trackInfoTask: Task<Void, Never>?
+
+    /// Looks up the Club tracks that lack a genre, year, album or cover (TrackInfo.swift), when switched on in Settings;
+    /// nothing when it already runs. What is found waits in Review.
+    func lookUpTrackInfo() {
+        guard UserDefaults.standard.bool(forKey: Prefs.trackInfoEnabled), trackInfoTask == nil, repository != nil else { return }
+        trackInfoTask = Task { [weak self] in
+            await self?.runTrackLookups()
+            self?.trackInfoTask = nil
+        }
+    }
+
+    private func runTrackLookups() async {
+        guard let repository, let catalogueURL, let pending = try? repository.pendingTrackLookups(), !pending.isEmpty else { return }
+        let covers = TrackInfo.coversFolder(besides: catalogueURL)
+        let token = Keychain.string(TrackInfo.discogsTokenAccount)
+        let activity = beginActivity(.analysis, title: String(localized: "Looking up track info"), unit: String(localized: "albums"), total: pending.count)
+        var done = 0, proposed = 0, slowDowns = 0
+        var stopped: String?
+        var lastAsked = Date.distantPast
+        for lookup in pending {
+            if isAnalysisPaused || Task.isCancelled || !UserDefaults.standard.bool(forKey: Prefs.trackInfoEnabled) { break }
+            var wanted = lookup.wanted
+            // a cover in the file is a cover: none is looked for
+            if wanted.contains(.cover), await CoverArt.embeddedData(URL(fileURLWithPath: lookup.firstPath)) != nil { wanted.remove(.cover) }
+            var proposals: [TrackInfo.Proposal] = []
+            if !wanted.isEmpty {
+                let wait = TrackInfo.spacing - Date().timeIntervalSince(lastAsked)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                lastAsked = Date()
+                do {
+                    let found = try await TrackInfo.lookUp(lookup.query, discogsToken: token)
+                    proposals = TrackInfo.proposals(apple: found.apple, discogs: found.discogs, wanted: wanted)
+                    slowDowns = 0
+                    if let index = proposals.firstIndex(where: { $0.field == .cover }) {
+                        if let url = URL(string: proposals[index].value), let name = try? await TrackInfo.downloadCover(url, into: covers) {
+                            proposals[index].value = name
+                        } else {
+                            proposals.remove(at: index)
+                        }
+                    }
+                } catch TrackInfo.Failure.rateLimited {
+                    // asked too often: a minute's rest, three times at most in a row; this one is asked again next time
+                    slowDowns += 1
+                    if slowDowns == 3 {
+                        stopped = String(localized: "Apple or Discogs asked SoundFinder to slow down: the rest is looked up later")
+                        break
+                    }
+                    try? await Task.sleep(for: .seconds(60))
+                    continue
+                } catch TrackInfo.Failure.unauthorized {
+                    stopped = String(localized: "Discogs did not accept the token: check it in Settings ▸ Automation")
+                    errorMessage = stopped
+                    break
+                } catch {
+                    stopped = String(localized: "Track info lookup stopped: \(error.localizedDescription)")
+                    break
+                }
+            }
+            if Task.isCancelled { break }
+            perform { proposed += try repository.saveTrackLookup(soundIDs: lookup.soundIDs, proposals: proposals) }
+            done += 1
+            advanceActivity(activity, done: done)
+        }
+        if let stopped { perform { try repository.log("lookup", stopped, isError: true) } }
+        if proposed > 0 {
+            record("suggestion", "Track info found online: \(proposed) proposals")
+            pendingSuggestionCount = (try? repository.pendingSuggestionCount()) ?? pendingSuggestionCount
+            markCatalogChanged()
+            refresh()
+        }
+        finishActivity(activity, summary: stopped ?? (done < pending.count
+            ? String(localized: "Track info lookup paused after \(ListText.count(done)) of \(ListText.count(pending.count))")
+            : String(localized: "Looked up \(ListText.count(done)) albums and tracks: \(ListText.count(proposed)) proposals in Review")))
+    }
+
+    func trackLookupCount() -> Int { (try? repository?.trackLookupCount()) ?? 0 }
+
+    /// Settings ▸ Look Again: every track is asked about again (with a Discogs token added since, say).
+    func forgetTrackLookups() {
+        perform { try repository?.forgetTrackLookups() }
+        lookUpTrackInfo()
+    }
+
+    /// Where a cover kept by SoundFinder is ('' = none).
+    func coverURL(_ name: String) -> URL? {
+        guard !name.isEmpty, let catalogueURL else { return nil }
+        return TrackInfo.coversFolder(besides: catalogueURL).appendingPathComponent(name)
+    }
+
+    /// Get Info: keeps a picture as a cover and returns its file name (a JPEG, whatever the picture was).
+    func storeCover(_ image: NSImage) -> String? {
+        guard let catalogueURL, let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { return nil }
+        return try? TrackInfo.storeCover(jpeg, in: TrackInfo.coversFolder(besides: catalogueURL))
     }
 
     // MARK: - CLAP
@@ -1816,11 +2005,6 @@ final class LibraryViewModel {
             .filter { !$0.isEmpty }.joined(separator: " ▸ ")
     }
 
-    func toggleRecents() {
-        showRecents.toggle()
-        refresh()
-    }
-
     /// "All Sounds": back to the whole library.
     func showAll() {
         clearFilters()
@@ -1828,8 +2012,15 @@ final class LibraryViewModel {
         refresh()
     }
 
+    /// The sidebar's first two rows: the room's sounds, or every room's.
+    func showAll(everyRoom: Bool) {
+        showsAllRooms = everyRoom
+        showAll()
+    }
+
     /// What the window is showing, as Finder titles a window after its folder.
     var contextTitle: String {
+        if let importFilter { return importFilter.title }
         if unclassifiedOnly { return String(localized: "To Classify") }
         if showMissing { return String(localized: "Missing Files") }
         if showHidden { return String(localized: "Hidden Clips") }
@@ -1853,7 +2044,7 @@ final class LibraryViewModel {
         return .general
     }
 
-    /// Goes to a room: its sounds, the type items that belong to it; Import opens on its new sounds.
+    /// Goes to a room: its sounds, the type items that belong to it; Import opens on its desk.
     func enter(_ newRoom: Room) {
         guard newRoom != room else { return }
         if room == .importing { leaveImportPages() }
@@ -1865,7 +2056,7 @@ final class LibraryViewModel {
         if newRoom != .cinema || kindFilter == .music { kindFilter = nil }
         onlineLibrary = nil
         UserDefaults.standard.set(newRoom.rawValue, forKey: Prefs.room)
-        if newRoom == .importing { openImportPage(.arrived) } else { refresh() }
+        if newRoom == .importing { showImportDesk() } else { refresh() }
     }
 
     /// Review, the Bench and Library Health live in Import: showing one goes there.
@@ -1892,8 +2083,42 @@ final class LibraryViewModel {
         isShowingReview = false
         isShowingHealth = false
         showRecents = false
+        importFilter = nil
         unclassifiedOnly = false
         if showMissing { showMissing = false }
+    }
+
+    /// Import shows its desk: no page open, no import being prepared, nothing searched or shown from it.
+    var showsImportDesk: Bool {
+        room == .importing && importPlan == nil && importPage == nil && importFilter == nil && !showHidden
+            && query.trimmingCharacters(in: .whitespaces).isEmpty && folderFilter == nil && changeFilter == nil
+            && suggestionFilter == nil && similarSource == nil && compatibleSource == nil
+    }
+
+    /// Back to Import's desk from one of its pages or lists.
+    func showImportDesk() {
+        if room != .importing { enter(.importing); return }
+        leaveImportPages()
+        if showHidden { showHidden = false }
+        changeFilter = nil
+        suggestionFilter = nil
+        folderFilter = nil
+        similarSource = nil
+        compatibleSource = nil
+        query = ""
+        refresh()
+    }
+
+    /// Import's history, newest first.
+    func recentImports() -> [SoundRepository.ImportRecord] {
+        (try? repository?.recentImports()) ?? []
+    }
+
+    /// Lists the sounds of one import.
+    func showImport(_ record: SoundRepository.ImportRecord) {
+        leaveImportPages()
+        importFilter = record
+        refresh()
     }
 
     /// Which page of Import is showing (nil: the sound list with filters of its own).
@@ -1914,6 +2139,7 @@ final class LibraryViewModel {
         changeFilter = nil
         suggestionFilter = nil
         similarSource = nil
+        importFilter = nil
         isShowingBench = page == .bench
         isShowingReview = page == .review
         isShowingHealth = page == .health
@@ -2238,6 +2464,30 @@ final class LibraryViewModel {
 
     func saveMetadata(_ metadata: EmbeddedMetadata, for sound: Sound) {
         mutate { try $0.updateMetadata(metadata, for: sound.id) }
+    }
+
+    /// Saves a Get Info edit for one or several sounds: the fields changed (`change`), the recording and licence
+    /// details of one sound (`recording`), tempo and key by hand (nil: unchanged).
+    func saveInfo(_ change: SoundRepository.InfoChange, recording: RecordingInfo?, bpm: Double??, key: String??, for sounds: [Sound]) {
+        guard let repository, !sounds.isEmpty, !change.isEmpty || recording != nil || bpm != nil || key != nil else { return }
+        perform {
+            try repository.updateInfo(change, for: sounds.map(\.id))
+            if let recording, sounds.count == 1, let sound = sounds.first {
+                try repository.saveRecordingInfo(recording, for: sound.id, includingLicence: true)
+            }
+            if bpm != nil || key != nil {
+                for sound in sounds {
+                    // what is not changed stays as it was set by hand, or as the analysis says
+                    let ownBPM = sound.music?.bpmByHand == true ? sound.music?.bpm : nil
+                    let ownKey = sound.music?.keyByHand == true ? sound.music?.key : nil
+                    _ = try repository.setTempoAndKey(bpm: bpm ?? ownBPM, key: key ?? ownKey, for: sound.id)
+                }
+            }
+        }
+        record("metadata", sounds.count == 1 ? "Edited the details of “\(sounds[0].fileName)”" : "Edited the details of \(sounds.count) sounds")
+        markCatalogChanged()
+        refresh()
+        if Prefs.naturalLanguageEnabled { Task { await embedPending() } }
     }
 
     /// Reads the file's own metadata again and drops the user's edits.

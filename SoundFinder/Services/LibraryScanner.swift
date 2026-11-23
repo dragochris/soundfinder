@@ -136,9 +136,21 @@ nonisolated enum LibraryScanner {
             identity: FileIdentity.read(url: url))
     }
 
-    /// Bits per sample as stored in the file (16, 24, 32…). Nil for lossy formats and when unknown.
+    /// Bits per sample as stored in the file (16, 24, 32…), Apple Lossless and FLAC included (their flags say it). Nil
+    /// for lossy formats and when unknown: an m4a with a bit depth is Apple Lossless, one without is AAC.
     private static func bitDepth(of format: AVAudioFormat) -> Int? {
-        var bits = Int(format.streamDescription.pointee.mBitsPerChannel)
+        let description = format.streamDescription.pointee
+        var bits = Int(description.mBitsPerChannel)
+        if bits == 0, description.mFormatID == kAudioFormatAppleLossless || description.mFormatID == kAudioFormatFLAC {
+            // kAppleLosslessFormatFlag_16/20/24/32BitSourceData, which FLAC uses too
+            switch description.mFormatFlags {
+            case 1: bits = 16
+            case 2: bits = 20
+            case 3: bits = 24
+            case 4: bits = 32
+            default: break
+            }
+        }
         if bits == 0, let value = format.settings[AVLinearPCMBitDepthKey] as? Int { bits = value }
         return bits > 0 ? bits : nil
     }

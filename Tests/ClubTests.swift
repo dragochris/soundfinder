@@ -73,6 +73,49 @@ private func testYear(_ ctx: Context) async throws {
     equal(sound?.album, "Migration", "with the album")
 }
 
+/// Get Info: several sounds edited at once take only the fields changed; what was set by hand survives a rescan of a
+/// file whose tags changed; Revert to File Metadata gives the file's tags back.
+private func testGetInfo(_ ctx: Context) async throws {
+    let dir = try makeTempDirectory("club-info")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let root = dir.appendingPathComponent("Music")
+    let first = root.appendingPathComponent("one.wav"), second = root.appendingPathComponent("two.wav")
+    try writeWAV(first, seed: 1)
+    try writeWAV(second, seed: 2)
+    try appendChunk(first, id: "LIST", body: info([("IART", "Bonobo"), ("IPRD", "Migration"), ("IGNR", "Electronic"), ("ICRD", "2017")]))
+    try appendChunk(second, id: "LIST", body: info([("IART", "Djrum"), ("IPRD", "Portrait"), ("ICRD", "2018")]))
+    let db = try DatabaseManager(url: dir.appendingPathComponent("library.sqlite"), schemaURL: ctx.schema)
+    let repo = SoundRepository(db: db)
+    _ = try await LibraryIndexer(repository: repo).index(folder: root)
+    func sound(_ name: String) throws -> Sound? { try repo.search(SearchQuery()).first { $0.fileName == name } }
+    let ids = try repo.search(SearchQuery()).map(\.id)
+
+    var change = SoundRepository.InfoChange()
+    change.genre = "Downtempo"
+    change.year = .some(nil)
+    try repo.updateInfo(change, for: ids)
+    equal(try sound("one.wav")?.genre, "Downtempo", "the genre written to both")
+    equal(try sound("two.wav")?.genre, "Downtempo", "and to the second")
+    equal(try sound("one.wav")?.artist, "Bonobo", "a field not changed keeps each sound's own value")
+    equal(try sound("two.wav")?.artist, "Djrum", "Djrum stays Djrum")
+    check(try sound("one.wav")?.year == nil && sound("two.wav")?.year == nil, "the year cleared")
+    check(try sound("one.wav")?.metadataEdited == true, "marked as set by hand")
+    try repo.updateInfo(SoundRepository.InfoChange(), for: ids)   // nothing changed: nothing written
+
+    // the file's tags change and it is scanned again: the hand-set values stay
+    try appendChunk(first, id: "LIST", body: info([("IART", "Someone Else"), ("IGNR", "Jazz")]))
+    try setModified(first, secondsFromNow: 30)
+    _ = try await LibraryIndexer(repository: repo).index(folder: root)
+    equal(try sound("one.wav")?.genre, "Downtempo", "a rescan keeps the genre set by hand")
+    equal(try sound("one.wav")?.artist, "Bonobo", "and the rest as it was")
+
+    guard let one = try sound("one.wav") else { throw TestFailure(description: "one.wav") }
+    try repo.revertMetadata(MetadataReader.read(url: first), for: one.id)
+    let reverted = try sound("one.wav")
+    check(reverted?.genre != "Downtempo" && reverted?.metadataEdited == false, "Revert to File Metadata takes the file's tags again: \(reverted?.genre ?? "")")
+    check(reverted?.year == 2017, "the year comes back from the file")
+}
+
 /// Smart-list rules on the collection.
 private func testCollectionRules(_ ctx: Context) async throws {
     let dir = try makeTempDirectory("club-rules")
@@ -222,6 +265,7 @@ private func testFLACPicture(_ ctx: Context) async throws {
 }
 
 let clubTests: [TestCase] = [
+    ("get info", testGetInfo),
     ("FLAC picture", testFLACPicture),
     ("playlist files", testPlaylistFiles),
     ("compatible tracks", testCompatibility),

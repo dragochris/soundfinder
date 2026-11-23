@@ -49,6 +49,8 @@ nonisolated struct RefreshInput: Sendable {
     var kind: SoundKind?
     var room: Room?
     var unclassifiedOnly = false
+    /// Only the sounds of one import (Import's history).
+    var importID: Int64? = nil
     /// nil when the thesaurus is switched off.
     var thesaurus: Thesaurus?
     /// A "Did you mean" suggestion is wanted when nothing matches.
@@ -132,7 +134,7 @@ nonisolated enum RefreshWork {
             folder: input.folder, addedAfter: input.showRecents ? recentSince : input.addedSince,
             changedAfter: input.changedSince, pendingSuggestion: input.suggestionFilter,
             playlistID: playlistID, kind: input.kind, room: input.room, unclassifiedOnly: input.unclassifiedOnly,
-            rules: playlistID.flatMap { id in playlists.first { $0.id == id && $0.smart }?.rules })
+            rules: playlistID.flatMap { id in playlists.first { $0.id == id && $0.smart }?.rules }, importID: input.importID)
         let found = try repository.search(parsed, filters: filters, thesaurus: input.thesaurus, limit: input.limit)
         let total = try repository.totalCount()
         let suggestion = (found.isEmpty && input.wantsSpellingSuggestion) ? try repository.suggestion(for: input.query) : nil

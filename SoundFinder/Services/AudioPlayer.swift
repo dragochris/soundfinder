@@ -701,22 +701,28 @@ final class AudioPlayer {
 
     /// Puts an effect in the slot (out of process, so a faulty plug-in cannot take SoundFinder down).
     func loadPlugin(_ description: AudioComponentDescription, name: String, state: [String: Any]? = nil) {
+        Task { await addPlugin(description, name: name, state: state) }
+    }
+
+    /// Same, waiting for it: true when the effect is in the slot.
+    @discardableResult
+    func addPlugin(_ description: AudioComponentDescription, name: String, state: [String: Any]? = nil) async -> Bool {
         isLoadingPlugin = true
-        Task {
-            defer { isLoadingPlugin = false }
-            do {
-                let unit = try await AVAudioUnit.instantiate(with: description, options: .loadOutOfProcess)
-                if let state { unit.auAudioUnit.fullState = state }
-                unit.auAudioUnit.shouldBypassEffect = isPluginBypassed
-                try engine.setPlugin(unit)
-                pluginName = name
-                defaults.set([description.componentType, description.componentSubType, description.componentManufacturer].map(Int.init),
-                             forKey: Prefs.pluginComponent)
-                defaults.set(name, forKey: Prefs.pluginName)
-                savePluginState()
-            } catch {
-                errorMessage = "Could not load “\(name)”: \(error.localizedDescription)"
-            }
+        defer { isLoadingPlugin = false }
+        do {
+            let unit = try await AVAudioUnit.instantiate(with: description, options: .loadOutOfProcess)
+            if let state { unit.auAudioUnit.fullState = state }
+            unit.auAudioUnit.shouldBypassEffect = isPluginBypassed
+            try engine.setPlugin(unit)
+            pluginName = name
+            defaults.set([description.componentType, description.componentSubType, description.componentManufacturer].map(Int.init),
+                         forKey: Prefs.pluginComponent)
+            defaults.set(name, forKey: Prefs.pluginName)
+            savePluginState()
+            return true
+        } catch {
+            errorMessage = "Could not load “\(name)”: \(error.localizedDescription)"
+            return false
         }
     }
 

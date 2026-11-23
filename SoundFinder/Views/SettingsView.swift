@@ -76,6 +76,51 @@ private struct ClapSettings: View {
     }
 }
 
+/// Genre, year, album and cover for Club tracks that lack them, from Apple and (with the user's token) Discogs.
+/// Off at first, since it sends names to those services.
+private struct TrackInfoSettings: View {
+    @Environment(\.library) private var library
+    @AppStorage(Prefs.trackInfoEnabled) private var enabled = false
+    @State private var token = Keychain.string(TrackInfo.discogsTokenAccount) ?? ""
+    /// The token shown is the one in the keychain.
+    @State private var saved = true
+    @State private var lookedUp = 0
+
+    var body: some View {
+        Group {
+            Toggle("Look up missing genre, year, album and cover", isOn: $enabled)
+            HStack {
+                SecureField("Discogs token", text: $token, prompt: Text("Optional"))
+                Button("Save") {
+                    Keychain.set(token.trimmingCharacters(in: .whitespaces), for: TrackInfo.discogsTokenAccount)
+                    saved = true
+                }
+                .disabled(saved)
+                Link("Get a Token", destination: URL(string: "https://www.discogs.com/settings/developers")!)
+            }
+            .onChange(of: token) { saved = false }
+            HStack {
+                Text(lookedUp == 1 ? "1 track looked up" : "\(ListText.count(lookedUp)) tracks looked up")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Look Again for Every Track") {
+                    library.forgetTrackLookups()
+                    lookedUp = library.trackLookupCount()
+                }
+                .disabled(!enabled || lookedUp == 0)
+                .help(Text("Asks again about every track, for example after adding a Discogs token. Proposals you already decided are not made again."))
+            }
+            Text("For Club tracks with an artist, one question per album: Apple's iTunes Search (free, no account) and, with your personal token, Discogs. Only the artist and the album or track name are sent. When both answer, the genre is Discogs' style (Deep House rather than Dance) and the year the original release's. What is found waits in Review; the audio files are never changed.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .onAppear { lookedUp = library.trackLookupCount() }
+        .onChange(of: enabled) {
+            if enabled { library.lookUpTrackInfo() }
+        }
+    }
+}
+
 /// How much of the Mac the heavy work may use, chosen by hand or following the Mac's state.
 private struct PerformanceSettings: View {
     @AppStorage(Prefs.powerMode) private var mode = PowerMode.automatic.rawValue
@@ -108,6 +153,7 @@ private struct PerformanceSettings: View {
 private struct GeneralSettings: View {
     @AppStorage(Prefs.useThesaurus) private var useThesaurus = true
     @AppStorage(Prefs.autoPlay) private var autoPlay = false
+    @AppStorage(Prefs.playerAutoHide) private var autoHidePlayer = false
     @AppStorage(Prefs.listTextSize) private var textSize = 13.0
     @AppStorage(Prefs.listLargeIcons) private var largeIcons = false
     @AppStorage(Prefs.sidebarIconSize) private var sidebarIconSize = 2
@@ -143,11 +189,13 @@ private struct GeneralSettings: View {
             }
             Section("Playback") {
                 Toggle("Auto Play on selection", isOn: $autoPlay)
+                Toggle("Hide the player automatically", isOn: $autoHidePlayer)
+                    .help(Text("Like the Dock: the player closes 30 seconds after you last used it, and comes back when you select or play a sound. Also on the status bar."))
                 Toggle("Loop", isOn: Binding(get: { player.isLooping }, set: { player.isLooping = $0 }))
                 LabeledContent("Match Loudness level") {
                     HStack {
-                        Slider(value: Binding(get: { player.loudnessTarget }, set: { player.loudnessTarget = $0.rounded() }),
-                               in: -36...(-9), step: 1)
+                        ResettableSlider(value: Binding(get: { player.loudnessTarget }, set: { player.loudnessTarget = $0.rounded() }),
+                                         in: -36...(-9), step: 1, reset: -20)
                             .frame(width: 180)
                         Text("\(Int(player.loudnessTarget)) LUFS").monospacedDigit().frame(width: 70, alignment: .trailing)
                     }
@@ -170,7 +218,7 @@ private struct GeneralSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section("Privacy") {
-                Text("Everything happens on this Mac: no audio, name or tag ever leaves it.")
+                Text("Everything happens on this Mac: no audio, name or tag leaves it, except what you switch on yourself: Freesound, and the artists and album or track names sent to look up track info (Settings ▸ Automation).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -245,6 +293,9 @@ private struct AutomationSettings: View {
             }
             Section("Search by sound (CLAP)") {
                 ClapSettings()
+            }
+            Section("Track info from the internet") {
+                TrackInfoSettings()
             }
             Section("UCS categories") {
                 HStack {

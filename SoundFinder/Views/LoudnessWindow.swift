@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// A loudness meter for music in a window of its own, opened from the player: the loudness along the whole sound
-/// (short-term filled, momentary as a line), the target and the integrated level as lines, the playhead, and the
-/// figures (integrated, short-term and momentary now, range, true peak, PLR). Click the graph to move the cursor.
+/// (short-term filled, momentary as a line), the target and the integrated level as lines, the playhead, the
+/// figures (integrated, short-term and momentary now, range, true peak, PLR), and the statistics of each channel as
+/// a waveform-statistics window has them, with a button to take the cursor where each value is. Click the graph to
+/// move the cursor.
 struct LoudnessWindow: View {
     @Environment(\.library) private var library
     @Environment(\.player) private var player
@@ -15,6 +17,7 @@ struct LoudnessWindow: View {
         let result: LoudnessResult
         let momentary: [Double]
         let shortTerm: [Double]
+        let channels: [WaveformStatistics.Channel]
     }
 
     private static let targets: [(Double, LocalizedStringKey)] = [
@@ -39,11 +42,14 @@ struct LoudnessWindow: View {
                 .fixedSize()
             }
             figures
-            graph
-                .frame(minHeight: 220)
+            HStack(alignment: .top, spacing: 16) {
+                graph
+                    .frame(minHeight: 220)
+                statistics
+            }
         }
         .padding(16)
-        .frame(minWidth: 640, minHeight: 420)
+        .frame(minWidth: 900, minHeight: 420)
         .task(id: sound?.id) { await measure() }
     }
 
@@ -82,14 +88,41 @@ struct LoudnessWindow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // MARK: - Statistics
+
+    private var statistics: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Statistics").font(.headline)
+            if let sound, let measured, measured.soundID == sound.id {
+                ScrollView(.horizontal) {
+                    LoudnessStatistics(channels: measured.channels, result: measured.result, momentary: measured.momentary,
+                                       shortTerm: measured.shortTerm) { player.cue(sound, at: $0) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                Text(isMeasuring ? "Measuring…" : "–").foregroundStyle(.secondary)
+            }
+        }
+        .frame(minWidth: 300, alignment: .leading)
+    }
+
     // MARK: - Graph
 
     private static let floor = -60.0
 
     private var graph: some View {
         GeometryReader { geometry in
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !player.isPlaying)) { _ in
-                Canvas { context, size in draw(&context, size: size) }
+            Canvas { context, size in draw(&context, size: size) }
+            // the playhead apart, as a position SwiftUI can see change: a Canvas inside the timeline was not redrawn
+            // while playing; and the parked position is not observed, so it is looked at now and then when stopped
+            // (a click here or in the player moves it)
+            .overlay(alignment: .leading) {
+                TimelineView(.animation(minimumInterval: player.isPlaying ? 1.0 / 30.0 : 0.25)) { _ in
+                    if let x = playheadX(width: geometry.size.width) {
+                        Rectangle().fill(.white).frame(width: 1.5).offset(x: x - 0.75)
+                    }
+                }
+                .allowsHitTesting(false)
             }
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.85)))
             .overlay {
@@ -146,10 +179,12 @@ struct LoudnessWindow: View {
         context.stroke(Path { $0.move(to: CGPoint(x: 0, y: targetY)); $0.addLine(to: CGPoint(x: size.width, y: targetY)) },
                        with: .color(.green), lineWidth: 1.2)
         context.draw(Text("Target").font(.caption2).foregroundStyle(.green), at: CGPoint(x: size.width - 4, y: targetY - 7), anchor: .trailing)
-        if let sound, player.currentID == sound.id, let duration = sound.duration, duration > 0 {
-            let x = size.width * CGFloat(min(max(player.currentTime / duration, 0), 1))
-            context.fill(Path(CGRect(x: x - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(.white))
-        }
+    }
+
+    /// Where the playhead is, when this sound is the player's.
+    private func playheadX(width: CGFloat) -> CGFloat? {
+        guard let sound, player.currentID == sound.id, let duration = sound.duration, duration > 0 else { return nil }
+        return width * CGFloat(min(max(player.currentTime / duration, 0), 1))
     }
 
     // MARK: - Measuring
@@ -166,6 +201,89 @@ struct LoudnessWindow: View {
         let edited = player.baseURL(for: sound)
         let url = FileManager.default.fileExists(atPath: edited.path) ? edited : sound.url
         guard let found = await LoudnessAnalyzer.measureWithCurves(url: url), !Task.isCancelled else { return }
-        measured = Measured(soundID: sound.id, result: found.result, momentary: found.momentary, shortTerm: found.shortTerm)
+        measured = Measured(soundID: sound.id, result: found.result, momentary: found.momentary, shortTerm: found.shortTerm,
+                            channels: found.channels)
+    }
+}
+
+/// The statistics table: a column per channel for the levels, one value for the loudness of the whole sound, and a bulb
+/// that takes the cursor where a value is.
+struct LoudnessStatistics: View {
+    let channels: [WaveformStatistics.Channel]
+    let result: LoudnessResult
+    let momentary: [Double]
+    let shortTerm: [Double]
+    let locate: (Double) -> Void
+
+    var body: some View {
+        let names = channels.indices.map { channels.count == 1 ? String(localized: "Mono") : Mixdown.label($0, of: channels.count) }
+        let momentaryPeak = Self.loudest(momentary, window: 0.4)
+        let shortTermPeak = Self.loudest(shortTerm, window: 3)
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 5) {
+            GridRow {
+                Text("")
+                ForEach(names.indices, id: \.self) { Text(names[$0]).font(.caption.weight(.semibold)) }
+            }
+            row("True peak level", { Self.level($0.truePeak) }, at: { $0.truePeakTime })
+            row("Sample peak level", { Self.level($0.samplePeak) }, at: { $0.samplePeakTime })
+            row("Max. RMS level", { Self.level($0.maxRMS) }, at: { $0.maxRMSTime })
+            row("Min. RMS level", { Self.level($0.minRMS) }, at: { $0.minRMSTime })
+            row("Total RMS level", { Self.level($0.totalRMS) })
+            row("Possibly clipped samples", { ListText.count($0.clipped) }, at: { $0.firstClipTime })
+            row("DC offset", { ($0.dcOffset / 100).formatted(.percent.precision(.fractionLength(3)).sign(strategy: .always(includingZero: false))) })
+            Divider().gridCellUnsizedAxes(.horizontal)
+            whole("Max. momentary loudness", momentaryPeak.map { Self.level($0.value, unit: "LUFS") } ?? "–", at: momentaryPeak?.time)
+            whole("Max. short-term loudness", shortTermPeak.map { Self.level($0.value, unit: "LUFS") } ?? "–", at: shortTermPeak?.time)
+            whole("Integrated loudness", result.integrated.map { Self.level($0, unit: "LUFS") } ?? "–")
+            whole("Loudness range (LRA)", result.range.map { $0.formatted(.number.precision(.fractionLength(1))) + " LU" } ?? "–")
+        }
+        .font(.callout)
+    }
+
+    private func row(_ title: LocalizedStringKey, _ value: @escaping (WaveformStatistics.Channel) -> String,
+                     at time: ((WaveformStatistics.Channel) -> Double?)? = nil) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary).fixedSize().gridColumnAlignment(.trailing)
+            ForEach(channels.indices, id: \.self) { index in
+                cell(value(channels[index]), at: time?(channels[index]))
+            }
+        }
+    }
+
+    private func whole(_ title: LocalizedStringKey, _ value: String, at time: Double? = nil) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary).fixedSize()
+            cell(value, at: time).gridCellColumns(max(channels.count, 1)).gridCellAnchor(.leading)
+        }
+    }
+
+    /// A value, and when it has a place in the sound, a button that takes the cursor there.
+    private func cell(_ value: String, at time: Double?) -> some View {
+        HStack(spacing: 4) {
+            Text(value)
+                .monospacedDigit()
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).strokeBorder(.quaternary))
+            if let time {
+                Button { locate(time) } label: {
+                    Image(systemName: "lightbulb.fill").foregroundStyle(.yellow)
+                }
+                .buttonStyle(.borderless)
+                .help(Text("Move the cursor here (\(TimeText.clock(time)))"))
+            } else {
+                Image(systemName: "lightbulb.fill").hidden()
+            }
+        }
+    }
+
+    static func level(_ value: Double, unit: String = "dB") -> String {
+        value <= LoudnessMeter.silence ? "−∞ \(unit)"
+            : value.formatted(.number.precision(.fractionLength(2)).sign(strategy: .always(includingZero: false))) + " " + unit
+    }
+
+    /// The loudest value of a curve (one every 100 ms, each the window ending there) and where its window starts.
+    static func loudest(_ curve: [Double], window: Double) -> (value: Double, time: Double)? {
+        guard let index = curve.indices.max(by: { curve[$0] < curve[$1] }), curve[index] > LoudnessMeter.silence else { return nil }
+        return (curve[index], max(Double(index + 1) * 0.1 - window, 0))
     }
 }

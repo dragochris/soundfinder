@@ -64,7 +64,7 @@ nonisolated enum ShortcutScope: String, Sendable {
 nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
     case playPause, stop, backToStart, loop
     case zoomIn, zoomOut, zoomFit
-    case miniPlayer, undo, openCatalogue, log, showInFinder
+    case miniPlayer, undo, openCatalogue, log, showInFinder, getInfo
     case star, tag, remove
     case rate0, rate1, rate2, rate3, rate4, rate5
     case label0, label1, label2, label3, label4, label5, label6, label7
@@ -76,7 +76,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .playPause, .stop, .backToStart, .loop: return String(localized: "Playback")
         case .zoomIn, .zoomOut, .zoomFit: return String(localized: "Waveform")
-        case .miniPlayer, .undo, .openCatalogue, .log, .showInFinder: return String(localized: "Application")
+        case .miniPlayer, .undo, .openCatalogue, .log, .showInFinder, .getInfo: return String(localized: "Application")
         case .keep, .discard, .undecided, .cut, .takes, .region: return String(localized: "Bench")
         default: return String(localized: "Sound List")
         }
@@ -105,6 +105,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .openCatalogue: return String(localized: "Open Catalogue…")
         case .log: return String(localized: "Log")
         case .showInFinder: return String(localized: "Show in Finder")
+        case .getInfo: return String(localized: "Get Info")
         case .star: return String(localized: "Star")
         case .tag: return String(localized: "Add a Tag")
         case .remove: return String(localized: "Remove from Library")
@@ -154,7 +155,7 @@ nonisolated enum ShortcutPreset: String, CaseIterable, Identifiable, Sendable {
             .zoomIn: KeyCombo("=", command: true, option: true), .zoomOut: KeyCombo("-", command: true, option: true),
             .miniPlayer: KeyCombo("d", command: true, shift: true), .undo: KeyCombo("z", command: true, option: true),
             .openCatalogue: KeyCombo("o", command: true, shift: true), .log: KeyCombo("l", command: true, option: true),
-            .showInFinder: KeyCombo("r", command: true),
+            .showInFinder: KeyCombo("r", command: true), .getInfo: KeyCombo("i", command: true),
             .star: KeyCombo("s", command: true), .tag: KeyCombo("t", command: true), .remove: KeyCombo("delete", command: true),
             .keep: KeyCombo("k"), .discard: KeyCombo("x"), .undecided: KeyCombo("u"), .cut: KeyCombo("s"),
             .takes: KeyCombo("t"), .region: KeyCombo("r"),

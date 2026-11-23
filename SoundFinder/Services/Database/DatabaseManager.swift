@@ -59,7 +59,7 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
     // MARK: - Schema
 
     /// Version that schema.sql creates. Bump it together with a new entry in `migrations`.
-    static let currentVersion = 24
+    static let currentVersion = 26
 
     /// `migrations[n]` upgrades a database from version n to n + 1.
     private static let migrations: [Int: (DatabaseManager) throws -> Void] = [
@@ -482,6 +482,33 @@ nonisolated final class DatabaseManager: @unchecked Sendable {
                 keep      INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX IF NOT EXISTS regions_sound ON regions(sound_id);
+            """)
+        },
+        // v25 -> v26: Import's history.
+        25: { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS imports (
+                id          INTEGER PRIMARY KEY,
+                date        REAL    NOT NULL,
+                title       TEXT    NOT NULL,
+                source      TEXT    NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS import_sounds (
+                import_id   INTEGER NOT NULL REFERENCES imports(id) ON DELETE CASCADE,
+                sound_id    INTEGER NOT NULL REFERENCES sounds(id) ON DELETE CASCADE,
+                PRIMARY KEY (import_id, sound_id)
+            );
+            CREATE INDEX IF NOT EXISTS import_sounds_sound ON import_sounds(sound_id);
+            """)
+        },
+        // v24 -> v25: covers kept by SoundFinder, and which Club tracks were looked up online.
+        24: { db in
+            try db.execute("""
+            ALTER TABLE sounds ADD COLUMN cover TEXT NOT NULL DEFAULT '';
+            CREATE TABLE IF NOT EXISTS track_lookups (
+                sound_id    INTEGER PRIMARY KEY REFERENCES sounds(id) ON DELETE CASCADE,
+                looked_at   REAL    NOT NULL
+            );
             """)
         },
         // v23 -> v24: CLAP's point for each sound (search by what it sounds like).

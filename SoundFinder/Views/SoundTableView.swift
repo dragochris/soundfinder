@@ -128,9 +128,7 @@ struct SoundActionMenuItems: View {
         if library.selectedPlaylistID != nil {
             Button("Remove from List") { library.removeFromCurrentPlaylist(sounds) }
         }
-        if sounds.count == 1, let sound = sounds.first {
-            Button("Edit Metadata…") { library.editingMetadata = sound }
-        }
+        Button("Get Info") { library.editingInfo = InfoTarget(sounds: sounds) }
         Button(sounds.count == 1 ? "Rename…" : "Rename \(sounds.count) Sounds…") { library.renamingSounds = sounds }
         if sounds.count == 1, let sound = sounds.first, !sound.missing {
             Button("Edit…") { library.editingSound = sound }

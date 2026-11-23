@@ -71,6 +71,30 @@ private func testFreesound(_ ctx: Context) async throws {
     equal(sounds.first { $0.fileName == "mine.wav" }?.info.licence ?? "", "My own", "what the user wrote stays")
 }
 
+/// The music services and stock libraries arrive under Online once, each in its rooms; one removed stays removed,
+/// and a site the person added before is not doubled.
+private func testOnlineServices(_ ctx: Context) async throws {
+    let suite = "SoundFinderTests.online.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    OnlineLibraries.save([OnlineLibrary(name: "My SoundCloud", url: URL(string: "https://soundcloud.com/me")!)], defaults)
+    var loaded = OnlineLibraries.load(defaults)
+    equal(loaded.filter { $0.url.host == "soundcloud.com" }.count, 1, "a site already there is not added twice")
+    check(loaded.contains { $0.name == "Spotify" } && loaded.contains { $0.name == "Splice" }, "the services are under Online")
+    let spotify = loaded.first { $0.name == "Spotify" }
+    check(spotify?.shows(in: .club) == true && spotify?.shows(in: .cinema) == false, "Spotify shows in Club, not in Cinema")
+    check(spotify?.shows(in: .importing) == true, "Import lists every one")
+    check(loaded.first { $0.name == "Envato" }?.shows(in: .studio) == true, "Envato in every room")
+    check(loaded.first { $0.name == "My SoundCloud" }?.shows(in: .cinema) == true, "a site of the person's own shows everywhere")
+    loaded.removeAll { $0.name == "Spotify" }
+    OnlineLibraries.save(loaded, defaults)
+    check(!OnlineLibraries.load(defaults).contains { $0.name == "Spotify" }, "removed stays removed")
+    let old = try JSONEncoder().encode([["id": "x", "name": "Old", "url": "https://old.example"]])
+    defaults.set(old, forKey: Prefs.onlineLibraries)
+    check(OnlineLibraries.load(defaults).first { $0.name == "Old" }?.shows(in: .studio) == true, "a site saved before rooms existed shows everywhere")
+}
+
 let freesoundTests: [TestCase] = [
+    ("online services by room", testOnlineServices),
     ("freesound", testFreesound),
 ]

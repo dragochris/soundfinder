@@ -260,6 +260,10 @@ final class SoundListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<(visible.location + visible.length)),
                          columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
         isSettingSelection = false
+        // a label set from the keyboard colours its row at once
+        for row in visible.location..<(visible.location + visible.length) {
+            (table.rowView(atRow: row, makeIfNecessary: false) as? SoundRowView)?.labelColor = sound(at: row)?.label.map { NSColor($0.color) }
+        }
     }
 
     private func applySelection(_ ids: Set<Int64>, alreadyGuarded: Bool = false) {
@@ -351,6 +355,7 @@ final class SoundListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         }()
         view.isCurrent = rows.indices.contains(row) && currentIDs.contains(rows[row].id)
         view.isHovered = (tableView as? SoundNSTableView)?.hoveredRow == row
+        view.labelColor = sound(at: row)?.label.map { NSColor($0.color) }
         return view
     }
 
@@ -367,14 +372,11 @@ final class SoundListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         switch spec.kind {
         case .text:
             let cell = reused(TextCell.self)
-            cell.configure(spec.text(sound, library), column: spec, dimmed: sound.missing, tooltip: spec.tooltip?(sound))
+            cell.configure(spec.text(sound, library), column: spec, dimmed: sound.missing, tooltip: spec.tooltip?(sound, library),
+                           color: spec.color?(sound, library))
             return cell
         case .name:
             let cell = reused(NameCell.self)
-            cell.configure(sound)
-            return cell
-        case .label:
-            let cell = reused(LabelCell.self)
             cell.configure(sound)
             return cell
         case .controls:
@@ -440,12 +442,26 @@ final class SoundListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         relevance.state = table.sortDescriptors.isEmpty ? .on : .off
         menu.addItem(relevance)
         menu.addItem(.separator())
-        for spec in ListColumn.all where spec.canHide {
+        // the columns that matter in this room first, the others in a few groups: a short menu, not 40 words
+        func item(_ id: String) -> NSMenuItem? {
+            guard let spec = ListColumn.byID[id], spec.canHide else { return nil }
             let item = NSMenuItem(title: spec.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = spec.id
             item.state = (table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(spec.id))?.isHidden ?? true) ? .off : .on
-            menu.addItem(item)
+            return item
+        }
+        let main = ColumnMenu.main(for: layout)
+        for id in main { if let item = item(id) { menu.addItem(item) } }
+        menu.addItem(.separator())
+        for group in ColumnMenu.groups {
+            let items = group.ids.filter { !main.contains($0) }.compactMap(item)
+            guard !items.isEmpty else { continue }
+            let submenu = NSMenu(title: group.title)
+            items.forEach(submenu.addItem)
+            let holder = NSMenuItem(title: group.title, action: nil, keyEquivalent: "")
+            holder.submenu = submenu
+            menu.addItem(holder)
         }
     }
 
@@ -494,6 +510,26 @@ struct SoundContextMenu: View {
     }
 }
 
+/// How the columns are offered in the header's menu: the ones each room uses at the top, the rest in groups.
+enum ColumnMenu {
+    static func main(for layout: ColumnLayout.Name) -> [String] {
+        switch layout {
+        case .club: return ["artist", "album", "genre", "year", "bpm", "players", "duration", "rating", "waveform"]
+        case .music: return ["instrument", "pack", "bpm", "duration", "rating", "tags", "waveform"]
+        case .general: return ["duration", "kind", "description", "rating", "tags", "categories", "waveform"]
+        }
+    }
+
+    /// Every column that can be hidden is in one of these (or at the top).
+    static let groups: [(title: String, ids: [String])] = [
+        (String(localized: "Music"), ["artist", "album", "genre", "year", "bpm", "quality", "instrument", "pack"]),
+        (String(localized: "Description"), ["kind", "description", "tags", "categories", "rating", "uses"]),
+        (String(localized: "Sound"), ["loudness", "truePeak", "loudnessRange", "crest", "brightness", "waveform"]),
+        (String(localized: "Recording"), ["scene", "take", "source", "microphone", "location", "licence", "recorded"]),
+        (String(localized: "File"), ["duration", "format", "sampleFormat", "channels", "size", "modified", "added", "folder", "library", "players"]),
+    ]
+}
+
 /// The columns of the list as the user left them: order, widths of the resizable ones, and which are hidden.
 struct ColumnLayout: Codable, Equatable {
     /// `general` for most lists, `music` for Music and the Studio room, `club` for the Club room.
@@ -505,7 +541,7 @@ struct ColumnLayout: Codable, Equatable {
             switch self {
             case .general: return []
             case .music: return ["bpm", "quality", "instrument", "pack"]
-            case .club: return ["artist", "album", "genre", "year", "bpm"]
+            case .club: return ["artist", "album", "genre", "year", "bpm", "players"]
             }
         }
     }
@@ -544,7 +580,7 @@ struct ColumnLayout: Codable, Equatable {
     /// and key, duration, rating, tags; the sound-effects columns hidden.
     static func defaultClub(from general: ColumnLayout) -> ColumnLayout {
         var layout = general
-        let shown = ["artist", "album", "genre", "year", "bpm"]
+        let shown = ["artist", "album", "genre", "year", "bpm", "players"]
         let hidden = ["description", "categories", "channels", "sampleFormat", "loudness", "library", "quality"]
         layout.hidden.removeAll { shown.contains($0) }
         layout.hidden += hidden.filter { !layout.hidden.contains($0) }

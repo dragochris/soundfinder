@@ -7,8 +7,9 @@ nonisolated enum ListSort {
     /// Column ids that can be sorted; the others (controls, tags, categories…) cannot.
     static let sortable: Set<String> = [
         "name", "duration", "format", "description", "library", "kind", "channels", "sampleFormat", "size", "modified",
-        "folder", "added", "rating", "label", "loudness", "truePeak", "loudnessRange", "crest", "brightness",
+        "folder", "added", "rating", "loudness", "truePeak", "loudnessRange", "crest", "brightness",
         "source", "microphone", "location", "licence", "recorded", "bpm", "quality", "uses",
+        "artist", "album", "genre", "year", "instrument", "pack", "scene", "take",
     ]
 
     static func isSortable(_ column: String) -> Bool { sortable.contains(column) }
@@ -35,7 +36,6 @@ nonisolated enum ListSort {
         case "folder": return text { $0.folders }
         case "added": return { $0.addedAt < $1.addedAt }
         case "rating": return { $0.rating < $1.rating }
-        case "label": return { $0.labelSort < $1.labelSort }
         case "loudness": return { $0.loudnessSort < $1.loudnessSort }
         case "bpm": return { ($0.bpmSort, $0.keySort) < ($1.bpmSort, $1.keySort) }
         case "quality": return { $0.qualitySort < $1.qualitySort }

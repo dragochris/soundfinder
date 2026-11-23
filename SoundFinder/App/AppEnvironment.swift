@@ -27,9 +27,19 @@ struct RevealSelectionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+/// And Get Info (⌘I) for them.
+struct InfoSelectionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 extension FocusedValues {
     var revealSelection: (() -> Void)? {
         get { self[RevealSelectionKey.self] }
         set { self[RevealSelectionKey.self] = newValue }
+    }
+
+    var infoSelection: (() -> Void)? {
+        get { self[InfoSelectionKey.self] }
+        set { self[InfoSelectionKey.self] = newValue }
     }
 }

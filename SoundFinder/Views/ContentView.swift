@@ -10,6 +10,8 @@ struct ContentView: View {
     @State private var isShowingSearchOptions = false
     @State private var selectedIDs: Set<Int64> = []
     @State private var promptText = ""
+    /// Import is its own place: no sidebar there (it can still be shown with the sidebar button).
+    @State private var columns = NavigationSplitViewVisibility.all
 
     @AppStorage(Prefs.autoPlay) private var autoPlay = false
     @AppStorage(Prefs.useThesaurus) private var useThesaurus = true
@@ -31,6 +33,9 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             normalLayout
+                .onChange(of: library.room, initial: true) {
+                    columns = library.room == .importing ? .detailOnly : .all
+                }
             Divider()
             RoomBar()
         }
@@ -78,17 +83,18 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $isManagingCategories) { CategoryManagerView() }
-        .sheet(item: Binding(get: { library.importPlan }, set: { library.importPlan = $0 })) { plan in
-            ImportSheet(plan: plan)
+        .sheet(isPresented: Binding(get: { library.isCheckingPlayers }, set: { library.isCheckingPlayers = $0 })) {
+            PlayersCheckSheet()
         }
         .sheet(item: Binding(
-            get: { library.editingMetadata },
-            set: { library.editingMetadata = $0 })
-        ) { sound in
-            MetadataEditorView(sound: sound)
+            get: { library.editingInfo },
+            set: { library.editingInfo = $0 })
+        ) { target in
+            SoundInfoView(sounds: target.sounds)
         }
         .modifier(OrganisationSheets())
-        .modifier(RevealFocus(action: selectedIDs.isEmpty ? nil : { library.reveal(selectedSounds) }))
+        .modifier(RevealFocus(action: selectedIDs.isEmpty ? nil : { library.reveal(selectedSounds) },
+                              info: selectedIDs.isEmpty ? nil : { library.editingInfo = InfoTarget(sounds: selectedSounds) }))
         .alert(
             "Remove Missing Files?",
             isPresented: Binding(
@@ -120,7 +126,7 @@ struct ContentView: View {
     }
 
     private var normalLayout: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView(isManagingCategories: $isManagingCategories)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
                 .alert(
@@ -138,7 +144,9 @@ struct ContentView: View {
                 }
         } detail: {
             VStack(spacing: 0) {
-                if library.isShowingBench {
+                if library.room == .importing, let plan = library.importPlan {
+                    ImportPreview(plan: plan).id(plan.id)
+                } else if library.isShowingBench {
                     BenchView()
                 } else if library.isShowingReview {
                     ReviewView(embedded: true)
@@ -146,16 +154,19 @@ struct ContentView: View {
                     ScrollView { HealthView(embedded: true) }
                 } else if let online = library.onlineLibrary {
                     OnlineLibraryView(online: online)
+                } else if library.showsImportDesk {
+                    ImportDesk()
                 } else {
                     soundsDetail
                 }
                 Divider()
                 StatusBar()
             }
-            .navigationTitle(library.importPage.flatMap { [.bench, .review, .health].contains($0) ? $0.title : nil }
+            .navigationTitle(isOnDesk ? Room.importing.title
+                : library.importPage.flatMap { [.bench, .review, .health].contains($0) ? $0.title : nil }
                 ?? library.onlineLibrary?.name ?? library.contextTitle)
             .navigationSubtitle(library.onlineLibrary != nil ? Text("Online")
-                : [.bench, .review, .health].contains(library.importPage) ? Text(library.catalogueName == "Library" ? "" : library.catalogueName)
+                : isOnDesk || [.bench, .review, .health].contains(library.importPage) ? Text(library.catalogueName == "Library" ? "" : library.catalogueName)
                 : Text(library.catalogueName == "Library"
                     ? "\(library.sounds.count) sounds" : "\(library.sounds.count) sounds · \(library.catalogueName)"))
             .toolbar { toolbar }
@@ -262,6 +273,10 @@ struct ContentView: View {
 
             if library.room == .studio {
                 ProjectKeyMenu()
+            }
+
+            if library.room == .club && !library.showsAllRooms {
+                PlayersButton()
             }
 
             if !library.browserFacets.isEmpty {
@@ -519,9 +534,22 @@ struct ContentView: View {
         }
     }
 
+    /// Import's desk, or the preview of an import that takes its place.
+    private var isOnDesk: Bool {
+        library.room == .importing && (library.showsImportDesk || library.importPlan != nil)
+    }
+
     // MARK: - Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            if library.room == .importing && !isOnDesk {
+                Button { library.showImportDesk() } label: {
+                    Label("Desk", systemImage: "chevron.backward")
+                }
+                .help(Text("Back to Import's desk"))
+            }
+        }
         ToolbarItemGroup {
             Toggle(isOn: $autoPlay) {
                 Label("Auto Play", systemImage: "play.circle")
@@ -627,8 +655,9 @@ private struct OrganisationSheets: ViewModifier {
 /// Lets File ▸ Show in Finder (⌘R) reach the selection of this window.
 private struct RevealFocus: ViewModifier {
     let action: (() -> Void)?
+    let info: (() -> Void)?
 
     func body(content: Content) -> some View {
-        content.focusedSceneValue(\.revealSelection, action)
+        content.focusedSceneValue(\.revealSelection, action).focusedSceneValue(\.infoSelection, info)
     }
 }

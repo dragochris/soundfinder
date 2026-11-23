@@ -214,7 +214,23 @@ private func testFaderLaw(_ ctx: Context) async throws {
     equal(FaderLaw.gainText(-3), "−3.0 dB", "a real minus sign")
 }
 
+/// Plug-ins sorted by kind: the category they declare first, their name otherwise.
+private func testPluginCategories(_ ctx: Context) async throws {
+    let cases: [(String, [String], PluginCategory)] = [
+        ("AUNBandEQ", ["Equalizer"], .eq), ("Pro-Q 4", [], .eq), ("Neutron 5 Equalizer", [], .eq),
+        ("MiniMeters - Loudness", [], .meter), ("Insight 2", [], .meter), ("RX 11 De-click", [], .restoration),
+        ("ValhallaRoom", [], .reverb), ("Exoverb", [], .reverb), ("ValhallaFreqEcho", [], .delay),
+        ("Ozone 11 Maximizer", [], .dynamics), ("AUDynamicsProcessor", ["Dynamics Processor"], .dynamics),
+        ("dearVR PRO 2", [], .spatial), ("Movement", [], .modulation), ("Decapitator", [], .other),
+        ("Saturn 2", [], .other), ("Dumpster Fire", [], .distortion), ("AUPitch", ["Pitch"], .pitch),
+    ]
+    for (name, tags, expected) in cases {
+        equal(PluginCategory.of(name: name, tags: tags), expected, "\(name) is \(expected.title)")
+    }
+}
+
 let masterTests: [TestCase] = [
+    ("plug-in categories", testPluginCategories),
     ("master chain", testMasterChain),
     ("live meter", testLiveMeter),
     ("match loudness", testMatchLoudness),

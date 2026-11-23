@@ -184,6 +184,10 @@ private func testListSort(_ ctx: Context) async throws {
     equal(ListSort.sorted(sounds, by: "tags", ascending: true).rows.map(\.id), [1, 2, 3, 4], "an unsortable column leaves the order alone")
     check(ListSort.isSortable("name") && !ListSort.isSortable("controls") && !ListSort.isSortable("tags"), "which columns sort")
     for column in ListSort.sortable { check(ListSort.ascending(column) != nil, "\(column) has a comparator") }
+    for column in ["artist", "album", "genre", "year", "instrument", "pack", "scene", "take"] {
+        check(ListSort.isSortable(column), "the rooms' own column \(column) sorts (it did not in Club)")
+    }
+    check(!ListSort.isSortable("label"), "no label column any more: the label colours the row")
     equal(ListSort.sorted([], by: "name", ascending: true).rows.count, 0, "empty list")
 }
 

@@ -150,8 +150,12 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 keywords = CASE WHEN sounds.metadata_edited = 1 THEN sounds.keywords ELSE excluded.keywords END,
                 meta_version = excluded.meta_version,
                 volume_id = excluded.volume_id, file_id = excluded.file_id,
-                fingerprint = excluded.fingerprint, artist = excluded.artist, album = excluded.album,
-                genre = excluded.genre, loop_hint = excluded.loop_hint, year = excluded.year,
+                fingerprint = excluded.fingerprint,
+                artist = CASE WHEN sounds.metadata_edited = 1 THEN sounds.artist ELSE excluded.artist END,
+                album = CASE WHEN sounds.metadata_edited = 1 THEN sounds.album ELSE excluded.album END,
+                genre = CASE WHEN sounds.metadata_edited = 1 THEN sounds.genre ELSE excluded.genre END,
+                loop_hint = excluded.loop_hint,
+                year = CASE WHEN sounds.metadata_edited = 1 THEN sounds.year ELSE excluded.year END,
                 scene = excluded.scene, take = excluded.take,
                 music_role_guess = '',   -- the file changed: the proposals are worked out again
                 instrument_guess = '', instrument_heard = 0,
@@ -280,7 +284,12 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                 designer = CASE WHEN metadata_edited = 1 THEN designer ELSE ? END,
                 keywords = CASE WHEN metadata_edited = 1 THEN keywords ELSE ? END,
                 meta_version = ?, volume_id = ?, file_id = ?, fingerprint = ?,
-                artist = ?, album = ?, genre = ?, loop_hint = ?, year = ?, scene = ?, take = ?, music_role_guess = '',
+                artist = CASE WHEN metadata_edited = 1 THEN artist ELSE ? END,
+                album = CASE WHEN metadata_edited = 1 THEN album ELSE ? END,
+                genre = CASE WHEN metadata_edited = 1 THEN genre ELSE ? END,
+                loop_hint = ?,
+                year = CASE WHEN metadata_edited = 1 THEN year ELSE ? END,
+                scene = ?, take = ?, music_role_guess = '',
                 instrument_guess = '', instrument_heard = 0, missing = 0
             WHERE id = ?
             """,
@@ -450,6 +459,10 @@ nonisolated final class SoundRepository: @unchecked Sendable {
         if let ids = filters.soundIDs {
             conditions.append("s.id IN (\(ids.isEmpty ? "NULL" : ids.map(String.init).joined(separator: ",")))")
         }
+        if let importID = filters.importID {
+            conditions.append("s.id IN (SELECT sound_id FROM import_sounds WHERE import_id = ?)")
+            params.append(.int(importID))
+        }
 
         if let exclusion = query.exclusionExpression() {
             conditions.append("s.id NOT IN (SELECT rowid FROM sounds_fts WHERE sounds_fts MATCH ?)")
@@ -529,7 +542,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
                    m.sound_id IS NOT NULL AND m.failed = 0, m.bpm, m.bpm_confidence, m.bpm_from_name, m.musical_key,
                    m.key_confidence, m.key_from_name, m.cutoff, m.clipping, m.dc_offset, m.lead_silence, m.tail_silence,
                    o.bpm, o.musical_key, u.count, u.last_used, s.artist, s.album, s.genre, s.year,
-                   s.scene, s.take, COALESCE(NULLIF(s.instrument, ''), s.instrument_guess), s.instrument != '', s.loop_hint
+                   s.scene, s.take, COALESCE(NULLIF(s.instrument, ''), s.instrument_guess), s.instrument != '', s.loop_hint,
+                   s.cover
             FROM \(from) LEFT JOIN sound_analysis a ON a.sound_id = s.id
             LEFT JOIN music_analysis m ON m.sound_id = s.id
             LEFT JOIN music_overrides o ON o.sound_id = s.id
@@ -629,7 +643,8 @@ nonisolated final class SoundRepository: @unchecked Sendable {
             uses: row.isNull(58) ? 0 : Int(row.int(58)), lastUsed: date(row, 59),
             artist: row.text(60), album: row.text(61), genre: row.text(62), year: row.isNull(63) ? nil : Int(row.int(63)),
             scene: row.text(64), take: row.text(65), instrument: Instrument(rawValue: row.text(66)),
-            instrumentDecided: row.int(67) != 0, loopHint: MusicRole.LoopHint(rawValue: Int(row.int(68))) ?? .none)
+            instrumentDecided: row.int(67) != 0, loopHint: MusicRole.LoopHint(rawValue: Int(row.int(68))) ?? .none,
+            cover: row.text(69))
     }
 
     /// The music analysis with what was set by hand on top; nil when there is neither.
@@ -1014,6 +1029,52 @@ nonisolated final class SoundRepository: @unchecked Sendable {
 
     // MARK: - Descriptive metadata
 
+    /// What a Get Info edit changes, for one sound or several at once: nil keeps each sound's own value, so sounds
+    /// edited together keep what differs between them. `year` set to nil clears it.
+    nonisolated struct InfoChange: Equatable, Sendable {
+        var title: String?
+        var artist: String?
+        var album: String?
+        var genre: String?
+        var year: Int??
+        var description: String?
+        var designer: String?
+        var keywords: String?
+        /// A file name in the Covers folder; '' takes the kept cover away.
+        var cover: String?
+
+        var isEmpty: Bool { self == InfoChange() }
+    }
+
+    /// Saves a Get Info edit. The sounds keep these values across rescans (until Revert to File Metadata).
+    func updateInfo(_ change: InfoChange, for soundIDs: [Int64]) throws {
+        guard !change.isEmpty, !soundIDs.isEmpty else { return }
+        var columns: [String] = [], values: [SQLValue] = []
+        func set(_ column: String, _ value: String?) {
+            guard let value else { return }
+            columns.append("\(column) = ?")
+            values.append(.text(value.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        set("title", change.title)
+        set("artist", change.artist)
+        set("album", change.album)
+        set("genre", change.genre)
+        set("description", change.description)
+        set("designer", change.designer)
+        set("keywords", change.keywords)
+        if let year = change.year {
+            columns.append("year = ?")
+            values.append(year.map { SQLValue.int(Int64($0)) } ?? .null)
+        }
+        try db.transaction {
+            for id in soundIDs where !columns.isEmpty {
+                try db.run("UPDATE sounds SET \(columns.joined(separator: ", ")), metadata_edited = 1 WHERE id = ?", values + [.int(id)])
+            }
+            // a rescan never touches the cover: changing it alone does not mark the details as edited
+            if let cover = change.cover { try setCover(cover, for: soundIDs) }
+        }
+    }
+
     /// Saves user-edited metadata. The sound keeps these values across rescans.
     func updateMetadata(_ metadata: EmbeddedMetadata, for soundID: Int64) throws {
         try db.transaction {
@@ -1034,11 +1095,13 @@ nonisolated final class SoundRepository: @unchecked Sendable {
         try db.transaction {
             try db.run(
                 """
-                UPDATE sounds SET title = ?, description = ?, designer = ?, keywords = ?, metadata_edited = 0
+                UPDATE sounds SET title = ?, description = ?, designer = ?, keywords = ?,
+                    artist = ?, album = ?, genre = ?, year = ?, metadata_edited = 0
                 WHERE id = ?
                 """,
                 [.text(metadata.title), .text(metadata.description), .text(metadata.designer),
-                 .text(metadata.keywords), .int(soundID)])
+                 .text(metadata.keywords), .text(metadata.artist), .text(metadata.album), .text(metadata.genre),
+                 metadata.year.map { SQLValue.int(Int64($0)) } ?? .null, .int(soundID)])
             try saveRecordingInfo(metadata.info, for: soundID, includingLicence: false)
         }
     }

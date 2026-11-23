@@ -81,23 +81,24 @@ struct SidebarView: View {
     // MARK: - Places
 
     @ViewBuilder private var places: some View {
-        FilterRow(isSelected: !library.hasActiveFilters && library.query.isEmpty) {
-            library.showAll()
+        FilterRow(isSelected: !library.showsAllRooms && !library.hasActiveFilters && library.query.isEmpty) {
+            library.showAll(everyRoom: false)
         } label: {
-            Image(systemName: library.showsAllRooms ? "waveform" : library.room.symbol).foregroundStyle(Color.accentColor)
-            Text(library.showsAllRooms ? "All Sounds" : library.room.title)
+            Image(systemName: library.room.symbol).foregroundStyle(Color.accentColor)
+            Text(library.room.title)
             Spacer()
-            CountText(library.showsAllRooms ? library.totalCount : library.roomCounts[library.room.rawValue] ?? 0)
+            CountText(library.roomCounts[library.room.rawValue] ?? 0)
         }
-        FilterRow(isSelected: library.showRecents) {
-            library.toggleRecents()
+        .help(Text("Every sound of \(library.room.title)"))
+        FilterRow(isSelected: library.showsAllRooms && !library.hasActiveFilters && library.query.isEmpty) {
+            library.showAll(everyRoom: true)
         } label: {
-            Image(systemName: "clock").foregroundStyle(Color.accentColor)
-            Text("Recently Added")
+            Image(systemName: "waveform").foregroundStyle(Color.accentColor)
+            Text("All Sounds")
             Spacer()
-            CountText(library.recentCount)
+            CountText(library.totalCount)
         }
-        .help(Text("Sounds added in the last seven days"))
+        .help(Text("Every sound of the library, in every room"))
         FilterRow(isSelected: library.starredOnly) {
             library.toggleStarredOnly()
         } label: {
@@ -237,7 +238,7 @@ struct SidebarView: View {
         // What is on the internet, in a folder of its own: Freesound, the websites added, and adding another.
         DisclosureGroup(isExpanded: $showOnline) {
             OnlineRow(online: .freesound)
-            ForEach(library.onlineLibraries) { online in
+            ForEach(library.onlineLibraries.filter { library.showsAllRooms || $0.shows(in: library.room) }) { online in
                 OnlineRow(online: online)
             }
             Button {

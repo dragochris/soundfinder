@@ -41,8 +41,8 @@ nonisolated struct LoudnessMeter {
     private var sampleCount: Int = 0
     /// The last samples of the previous chunk, per channel, so the interpolation can look back.
     private var carry: [[Float]]
-    private static let taps = 8          // samples looked at on each side of an interpolated point
-    private static let kernel = makeKernel()
+    static let taps = 8          // samples looked at on each side of an interpolated point
+    static let kernel = makeKernel()
 
     init(sampleRate: Double, channels: Int) {
         self.sampleRate = sampleRate
@@ -259,22 +259,26 @@ nonisolated enum LoudnessAnalyzer {
     @concurrent
     static func measureAsync(url: URL) async -> LoudnessResult? { measure(url: url) }
 
-    /// The figures and the loudness along the sound (every 100 ms), for the loudness window.
+    /// The figures, the loudness along the sound (every 100 ms) and each channel's level statistics, for the
+    /// loudness window: one read of the file.
     @concurrent
-    static func measureWithCurves(url: URL) async -> (result: LoudnessResult, momentary: [Double], shortTerm: [Double])? {
+    static func measureWithCurves(url: URL) async
+        -> (result: LoudnessResult, momentary: [Double], shortTerm: [Double], channels: [WaveformStatistics.Channel])? {
         guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
         let format = file.processingFormat
         guard format.sampleRate > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65_536) else { return nil }
         var meter = LoudnessMeter(sampleRate: format.sampleRate, channels: Int(format.channelCount))
+        var statistics = WaveformStatistics(sampleRate: format.sampleRate, channels: Int(format.channelCount))
         while file.framePosition < file.length {
             if Task.isCancelled { return nil }
             do { try file.read(into: buffer, frameCount: 65_536) } catch { break }
             guard buffer.frameLength > 0, let data = buffer.floatChannelData else { break }
             meter.process(data, frames: Int(buffer.frameLength))
+            statistics.process(data, frames: Int(buffer.frameLength))
         }
         let curves = meter.curves()
-        return (meter.result(), curves.momentary, curves.shortTerm)
+        return (meter.result(), curves.momentary, curves.shortTerm, statistics.result())
     }
 
     /// A name for the file's channel layout ("5.1", "Stereo", "Ambisonics B-format"…), from the file itself.

@@ -84,7 +84,8 @@ struct SpatialSheet: View {
                         ForEach(0..<min(layout.azimuths.count, channelCount), id: \.self) { index in
                             GridRow {
                                 Text(Mixdown.label(index, of: channelCount)).font(.body.monospaced()).frame(width: 36, alignment: .leading)
-                                Slider(value: $layout.azimuths[index], in: -180...180, step: 5).frame(width: 220)
+                                ResettableSlider(value: $layout.azimuths[index], in: -180...180, step: 5,
+                                                 reset: BinauralLayout.standard(channels: channelCount).azimuths[index]).frame(width: 220)
                                 Text(String(format: "%+.0f°", layout.azimuths[index])).monospacedDigit().frame(width: 50, alignment: .trailing)
                             }
                         }

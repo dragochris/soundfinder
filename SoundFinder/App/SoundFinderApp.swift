@@ -113,15 +113,19 @@ private struct LogWindowButton: View {
     }
 }
 
-/// File ▸ Show in Finder (⌘R): reveals the selected sounds' files.
+/// File ▸ Show in Finder (⌘R): reveals the selected sounds' files; File ▸ Get Info (⌘I): their details, to change.
 private struct RevealCommands: Commands {
     @FocusedValue(\.revealSelection) private var reveal
+    @FocusedValue(\.infoSelection) private var info
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("Show in Finder") { reveal?() }
                 .keyboardShortcut(Shortcuts.shared.combo(for: .showInFinder)?.keyboardShortcut)
                 .disabled(reveal == nil)
+            Button("Get Info") { info?() }
+                .keyboardShortcut(Shortcuts.shared.combo(for: .getInfo)?.keyboardShortcut)
+                .disabled(info == nil)
         }
     }
 }

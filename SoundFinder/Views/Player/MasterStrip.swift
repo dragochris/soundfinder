@@ -232,12 +232,24 @@ private struct MeterBar: View {
     }
 }
 
-/// The one plug-in slot of the master (Audio Units only): choose an effect, open its window, bypass or remove it.
+/// The one plug-in slot of the master (Audio Units only): choose an effect by kind (EQ, dynamics, meters…) or by
+/// maker, open its window, bypass or remove it. A plug-in just chosen opens its window.
 private struct PluginSlotMenu: View {
     @Environment(\.player) private var player
     @State private var components: [AVAudioUnitComponent] = []
 
     private var makers: [String] { Array(Set(components.map(\.manufacturerName))).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    private func category(_ component: AVAudioUnitComponent) -> PluginCategory {
+        PluginCategory.of(name: component.name, tags: component.allTagNames)
+    }
+
+    private func choose(_ component: AVAudioUnitComponent) {
+        PluginWindow.shared.close()
+        Task {
+            if await player.addPlugin(component.audioComponentDescription, name: component.name) { PluginWindow.shared.show(player) }
+        }
+    }
 
     var body: some View {
         @Bindable var player = player
@@ -245,12 +257,24 @@ private struct PluginSlotMenu: View {
             if components.isEmpty {
                 Text("No Audio Unit effects found")
             }
-            ForEach(makers, id: \.self) { maker in
-                Menu(maker) {
-                    ForEach(components.filter { $0.manufacturerName == maker }, id: \.self) { component in
-                        Button(component.name) {
-                            PluginWindow.shared.close()
-                            player.loadPlugin(component.audioComponentDescription, name: component.name)
+            ForEach(PluginCategory.allCases.filter { kind in components.contains { category($0) == kind } }) { kind in
+                Menu {
+                    ForEach(components.filter { category($0) == kind }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
+                            id: \.self) { component in
+                        Button("\(component.name) — \(component.manufacturerName)") { choose(component) }
+                    }
+                } label: {
+                    Label(kind.title, systemImage: kind.symbol)
+                }
+            }
+            if !components.isEmpty {
+                Divider()
+                Menu("By Maker") {
+                    ForEach(makers, id: \.self) { maker in
+                        Menu(maker) {
+                            ForEach(components.filter { $0.manufacturerName == maker }, id: \.self) { component in
+                                Button(component.name) { choose(component) }
+                            }
                         }
                     }
                 }

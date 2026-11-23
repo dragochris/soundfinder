@@ -13,6 +13,12 @@ struct RoomBar: View {
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: room.symbol).font(.system(size: 17))
+                            .overlay(alignment: .topTrailing) {
+                                // a card or stick with new audio waits on Import's desk
+                                if room == .importing && !library.newVolumes.isEmpty {
+                                    Circle().fill(Color.accentColor).frame(width: 7, height: 7).offset(x: 5, y: -3)
+                                }
+                            }
                         Text(room.title).font(.caption)
                     }
                     .frame(minWidth: 64)

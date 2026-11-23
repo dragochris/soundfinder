@@ -103,7 +103,73 @@ private func testChannelWeights(_ ctx: Context) async throws {
     check(abs(shelf[0] - 1.53512485958697) < 1e-6 && abs(shelf[3] + 1.69065929318241) < 1e-6, "BS.1770 shelf at 48 kHz")
 }
 
+/// The waveform statistics of the loudness window, on signals whose figures are known: a half-scale sine with a
+/// full-scale burst on the left, a constant (DC) on the right; a sine between its samples for the true peak; a sound
+/// shorter than one RMS window; silence.
+private func testWaveformStatistics(_ ctx: Context) async throws {
+    let dir = try makeTempDirectory("statistics")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func write(_ name: String, seconds: Double, channels: Int, _ sample: (Int, Int) -> Float) throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000.0, AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false])
+        let frames = Int(seconds * 48_000)
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for channel in 0..<channels { for index in 0..<frames { buffer.floatChannelData![channel][index] = sample(channel, index) } }
+        try file.write(from: buffer)
+        return url
+    }
+    func near(_ a: Double, _ b: Double, _ tolerance: Double = 0.05) -> Bool { abs(a - b) <= tolerance }
+
+    let stereo = try write("stereo.wav", seconds: 2, channels: 2) { channel, index in
+        guard channel == 0 else { return 0.1 }
+        let burst = index >= 48_000 && index < 52_800   // 1.0 to 1.1 s at full scale
+        return Float((burst ? 1.0 : 0.5) * sin(2 * Double.pi * 1_000 * Double(index) / 48_000))
+    }
+    guard let measured = await LoudnessAnalyzer.measureWithCurves(url: stereo), measured.channels.count == 2 else {
+        check(false, "statistics measured for both channels")
+        return
+    }
+    let left = measured.channels[0], right = measured.channels[1]
+    check(near(left.samplePeak, 0, 0.01) && left.samplePeakTime >= 1 && left.samplePeakTime < 1.1,
+          "left sample peak 0 dB, in the burst: \(left.samplePeak) at \(left.samplePeakTime) s")
+    check(near(left.maxRMS, -3.01) && near(left.maxRMSTime, 1, 0.06), "loudest 50 ms: a full-scale sine, −3 dB, at 1 s: \(left.maxRMS) at \(left.maxRMSTime)")
+    check(near(left.minRMS, -9.03), "quietest 50 ms: a half-scale sine, −9 dB: \(left.minRMS)")
+    check(near(left.totalRMS, -8.42), "the whole left channel: \(left.totalRMS)")
+    check(left.clipped >= 100 && (left.firstClipTime ?? 0) >= 1 && (left.firstClipTime ?? 9) < 1.01,
+          "the burst's crests are possibly clipped: \(left.clipped), first at \(left.firstClipTime ?? -1) s")
+    check(abs(left.dcOffset) < 0.01, "no DC on the left: \(left.dcOffset) %")
+    check(near(right.dcOffset, 10, 0.001), "10 % DC on the right: \(right.dcOffset)")
+    check(near(right.samplePeak, -20, 0.01) && near(right.totalRMS, -20, 0.01) && near(right.minRMS, right.maxRMS, 0.01),
+          "a constant: peak, RMS, loudest and quietest all −20 dB")
+    check(right.clipped == 0 && right.firstClipTime == nil, "nothing clipped on the right")
+
+    // a sine at a quarter of the sample rate, 45° off its peaks: the samples sit 3 dB under the real peak
+    let between = try write("between.wav", seconds: 1, channels: 1) { _, index in
+        Float(0.5 * sin(Double.pi / 2 * Double(index) + Double.pi / 4))
+    }
+    if let tp = await LoudnessAnalyzer.measureWithCurves(url: between)?.channels.first {
+        check(near(tp.samplePeak, -9.03, 0.02) && tp.truePeak - tp.samplePeak > 2.5, "true peak over the samples: \(tp.truePeak) vs \(tp.samplePeak)")
+    } else {
+        check(false, "true peak measured")
+    }
+    if let short = await LoudnessAnalyzer.measureWithCurves(url: try write("short.wav", seconds: 0.02, channels: 1) { _, _ in 0.25 })?.channels.first {
+        check(near(short.maxRMS, -12.04, 0.01) && near(short.minRMS, -12.04, 0.01), "a sound shorter than 50 ms is one window: \(short.maxRMS)")
+    } else {
+        check(false, "a short sound measured")
+    }
+    if let silent = await LoudnessAnalyzer.measureWithCurves(url: try write("silent.wav", seconds: 0.5, channels: 1) { _, _ in 0 })?.channels.first {
+        check(silent.samplePeak == LoudnessMeter.silence && silent.totalRMS == LoudnessMeter.silence && silent.clipped == 0,
+              "silence: no peak, no RMS, nothing clipped")
+    } else {
+        check(false, "silence measured")
+    }
+}
+
 let loudnessTests: [TestCase] = [
+    ("waveform statistics", testWaveformStatistics),
     ("loudness reference signals", testLoudnessReference),
     ("loudness channel weights", testChannelWeights),
 ]

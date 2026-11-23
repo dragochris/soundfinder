@@ -4,11 +4,20 @@ import SwiftUI
 /// or how long the job that just ended took.
 struct StatusBar: View {
     @Environment(\.library) private var library
+    @AppStorage(Prefs.playerAutoHide) private var autoHidePlayer = false
 
     var body: some View {
         HStack(spacing: 8) {
             content
             Spacer()
+            Toggle(isOn: $autoHidePlayer) {
+                Image(systemName: autoHidePlayer ? "rectangle.bottomthird.inset.filled" : "rectangle.split.1x2")
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.borderless)
+            .help(autoHidePlayer ? Text("The player hides itself 30 seconds after you last used it. Click to keep it open.")
+                                 : Text("The player stays open. Click to hide it automatically, as the Dock can."))
+            .accessibilityLabel(Text("Hide the player automatically"))
         }
         .font(.caption)
         .foregroundStyle(.secondary)

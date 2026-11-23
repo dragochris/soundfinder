@@ -70,6 +70,8 @@ nonisolated enum Prefs {
     static let freesoundCredits = "freesoundCredits"
     /// The online libraries added under Online in the sidebar (websites), and where their downloads go.
     static let onlineLibraries = "onlineLibraries"
+    /// The music services and stock libraries were put under Online (once).
+    static let onlineServicesAdded = "onlineServicesAdded"
     static let onlineFolder = "onlineFolder"
     /// How much of the Mac heavy work may use (`PowerMode`): automatic, efficient, balanced or maximum.
     static let powerMode = "powerMode"
@@ -92,6 +94,13 @@ nonisolated enum Prefs {
     static let currentCatalogue = "currentCatalogue"
     /// CLAP (Clap.swift) listens to the sounds; it only does with its models downloaded.
     static let clapEnabled = "clapEnabled"
+    /// Club tracks that lack a genre, year, album or cover are looked up online (TrackInfo.swift). Off at first: it
+    /// sends artists and album or track names to Apple and Discogs.
+    static let trackInfoEnabled = "trackInfoEnabled"
+    /// Club: the DJ players the tracks are checked against (`DJDevice` ids, comma separated).
+    static let djDevices = "djDevices"
+    /// The player closes by itself 30 seconds after it was last used, as the Dock can hide itself. Off at first.
+    static let playerAutoHide = "playerAutoHide"
     static let recentCatalogues = "recentCatalogues"
 
     /// The app-wide switch of an automation (a scanned folder can still decide otherwise).

@@ -62,6 +62,8 @@ nonisolated struct Sound: Identifiable, Hashable, Sendable {
     var instrumentDecided = false
     /// What the file says about looping.
     var loopHint = MusicRole.LoopHint.none
+    /// A cover kept by SoundFinder (a file name in the Covers folder), shown instead of the file's own; '' = none.
+    var cover = ""
 
     /// Studio: a loop or a one-shot (nil when nothing says).
     var shape: SampleShape? { SampleShape.of(loopHint: loopHint, fileName: fileName, folders: folders, duration: duration) }
@@ -88,7 +90,6 @@ nonisolated struct Sound: Identifiable, Hashable, Sendable {
     var sampleFormatSort: Double { (sampleRate ?? 0) * 100 + Double(bitDepth ?? 0) }
     var channelCount: Int { channels ?? 0 }
     var kindTitle: String { kind?.title ?? "" }
-    var labelSort: Int { label?.rawValue ?? 0 }
     /// Sort keys: sounds not analysed (or silent) sort first.
     var loudnessSort: Double { analysis?.loudness ?? -1_000 }
     var bpmSort: Double { music?.bpm ?? -1 }
@@ -321,6 +322,8 @@ nonisolated struct SearchFilters: Sendable {
     var unclassifiedOnly = false
     /// Only sounds that pass these rules; with `playlistID`, the list's own sounds pass as well (a smart list).
     var rules: CollectionRules?
+    /// Only the sounds of one import (Import's history).
+    var importID: Int64?
 }
 
 /// One group of proposals: a field and the value proposed for it.

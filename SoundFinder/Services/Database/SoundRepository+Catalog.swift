@@ -107,6 +107,15 @@ nonisolated extension SoundRepository {
                     alreadyThere = "(SELECT kind != 'music' OR music_role != '' FROM sounds WHERE id = ?1)"
                 case .instrument:
                     alreadyThere = "(SELECT kind != 'music' OR instrument != '' FROM sounds WHERE id = ?1)"
+                // only what the track lacks
+                case .genre:
+                    alreadyThere = "(SELECT genre != '' FROM sounds WHERE id = ?1)"
+                case .year:
+                    alreadyThere = "(SELECT year IS NOT NULL FROM sounds WHERE id = ?1)"
+                case .album:
+                    alreadyThere = "(SELECT album != '' FROM sounds WHERE id = ?1)"
+                case .cover:
+                    alreadyThere = "(SELECT cover != '' FROM sounds WHERE id = ?1)"
                 }
                 try db.run(
                     """
@@ -250,6 +259,12 @@ nonisolated extension SoundRepository {
                 inverses.append(.setInstruments(previous))
             }
             guard accept else { return }
+            // a track's details as they were before any of its fields changes, so undo puts them all back
+            var trackBefore: [Int64: TrackInfoBefore] = [:]
+            for row in rows where row.field.isTrackInfo && trackBefore[row.soundID] == nil {
+                trackBefore[row.soundID] = try trackInfoBefore(of: row.soundID)
+            }
+            if !trackBefore.isEmpty { inverses.append(.setTrackInfo(trackBefore)) }
 
             let grouped = Dictionary(grouping: rows) { "\($0.field.rawValue)|\($0.value)" }
             for (_, group) in grouped {
@@ -297,6 +312,8 @@ nonisolated extension SoundRepository {
                     inverses.append(.unassignCategory(code: value, soundIDs: added))
                 case .role, .instrument:
                     break   // done above
+                case .genre, .year, .album, .cover:
+                    for id in soundIDs { try writeTrackInfo(field, value, soundID: id) }   // what it was is kept above
                 }
             }
         }
@@ -377,6 +394,13 @@ nonisolated extension SoundRepository {
             _ = try setTempoAndKey(bpm: bpm, key: key, for: soundID)
         case .setEdit(let soundID, let recipe):
             _ = try setEdit(EditRecipe(json: recipe), for: soundID, keepInHistory: false)
+        case .setTrackInfo(let states):
+            for (id, before) in states {
+                try db.run(
+                    "UPDATE sounds SET album = ?, genre = ?, year = ?, cover = ?, metadata_edited = ? WHERE id = ?",
+                    [.text(before.album), .text(before.genre), before.year.map { .int(Int64($0)) } ?? .null,
+                     .text(before.cover), .int(before.edited ? 1 : 0), .int(id)])
+            }
         }
     }
 

@@ -100,8 +100,12 @@ final class SoundNSTableView: NSTableView {
 }
 
 /// A row. Gray under the mouse; a rounded gray block when selected; accent blue only for "the" track:
-/// the one playing or the one shown in the player.
+/// the one playing or the one shown in the player. A colour label tints the whole row, as the Finder once did.
 final class SoundRowView: NSTableRowView {
+    var labelColor: NSColor? {
+        didSet { if oldValue != labelColor { needsDisplay = true } }
+    }
+
     var isHovered = false {
         didSet { if oldValue != isHovered { needsDisplay = true } }
     }
@@ -122,6 +126,8 @@ final class SoundRowView: NSTableRowView {
         let color: NSColor?
         if isCurrent {
             color = .selectedContentBackgroundColor
+        } else if let labelColor {
+            color = labelColor.withAlphaComponent(isHovered ? 0.42 : 0.3)
         } else if isHovered {
             color = NSColor.labelColor.withAlphaComponent(0.08)
         } else {
@@ -176,13 +182,13 @@ final class TextCell: NSTableCellView {
         didSet { label.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : normalColor }
     }
 
-    func configure(_ text: String, column: ListColumn, dimmed: Bool, tooltip: String?) {
+    func configure(_ text: String, column: ListColumn, dimmed: Bool, tooltip: String?, color: NSColor? = nil) {
         label.stringValue = text
         label.alignment = column.alignment
         label.lineBreakMode = column.truncation
         let appearance = ListAppearance.current
         label.font = column.monospacedDigits ? appearance.digitsFont : appearance.font
-        normalColor = column.primaryText ? .labelColor : .secondaryLabelColor
+        normalColor = color ?? (column.primaryText ? .labelColor : .secondaryLabelColor)
         label.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : normalColor
         alphaValue = dimmed ? 0.45 : 1
         toolTip = tooltip
@@ -266,38 +272,6 @@ final class NameCell: NSTableCellView {
         badge.isHidden = !sound.missing
         // only sounds not read yet can be online only: no look at the disk for the others
         cloud.isHidden = sound.missing || sound.duration != nil || !CloudFiles.isOnlineOnly(sound.path)
-        alphaValue = sound.missing ? 0.45 : 1
-    }
-}
-
-/// The colour label's dot.
-final class LabelCell: NSTableCellView {
-    private let dot = NSView()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 5
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(dot)
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 10),
-            dot.heightAnchor.constraint(equalToConstant: 10),
-            dot.centerXAnchor.constraint(equalTo: centerXAnchor),
-            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    func configure(_ sound: Sound) {
-        dot.isHidden = sound.label == nil
-        if let label = sound.label {
-            dot.layer?.backgroundColor = NSColor(label.color).cgColor
-            toolTip = label.title
-        } else {
-            toolTip = nil
-        }
         alphaValue = sound.missing ? 0.45 : 1
     }
 }

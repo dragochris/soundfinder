@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The list with the player under it. The player opens when a sound is selected (or starts playing) and
-/// closes when nothing is selected, or 30 seconds after it last played or was touched. Its height is kept.
+/// closes when nothing is selected, or, with "Hide the player automatically" on, 30 seconds after it last played or
+/// was touched. Its height is kept.
 struct PlayerSplit<Content: View>: View {
     let sound: Sound?
     @ViewBuilder let content: Content
@@ -10,6 +11,7 @@ struct PlayerSplit<Content: View>: View {
     @State private var isOpen = false
     @State private var clock = ActivityClock()
     @AppStorage(Prefs.playerHeight) private var height = 190.0
+    @AppStorage(Prefs.playerAutoHide) private var autoHide = false
 
     private static var idleLimit: TimeInterval { 30 }
 
@@ -39,11 +41,15 @@ struct PlayerSplit<Content: View>: View {
             clock.touch()
             if player.isPlaying, sound != nil { isOpen = true }
         }
-        .task(id: isOpen) {
-            while isOpen, !Task.isCancelled {
+        .task(id: isOpen && autoHide) {
+            while isOpen, autoHide, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                if !player.isPlaying, clock.idle > Self.idleLimit { isOpen = false }
+                if autoHide, !player.isPlaying, clock.idle > Self.idleLimit { isOpen = false }
             }
+        }
+        .onChange(of: autoHide) {
+            clock.touch()
+            if !autoHide, sound != nil { isOpen = true }
         }
     }
 }

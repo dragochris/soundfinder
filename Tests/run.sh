@@ -16,6 +16,6 @@ swiftc -swift-version 5 -default-isolation MainActor -parse-as-library -module-n
     -o "$OUT/SoundFinderTests" 2> >(grep -v "deprecated" | grep -E "error|warning: unre" >&2 || true)
 
 status=0
-"$OUT/SoundFinderTests" "$SRC/schema.sql" "$HERE/fixtures/schema_v8.sql" "$HERE/fixtures/schema_v9.sql" "$HERE/fixtures/schema_v10.sql" "$HERE/fixtures/schema_v11.sql" "$HERE/fixtures/schema_v12.sql" "$HERE/fixtures/schema_v13.sql" "$HERE/fixtures/schema_v14.sql" "$HERE/fixtures/schema_v15.sql" "$HERE/fixtures/schema_v16.sql" "$HERE/fixtures/schema_v17.sql" "$HERE/fixtures/schema_v18.sql" "$HERE/fixtures/schema_v19.sql" "$HERE/fixtures/schema_v20.sql" "$HERE/fixtures/schema_v21.sql" "$HERE/fixtures/schema_v22.sql" "$HERE/fixtures/schema_v23.sql" || status=$?
+"$OUT/SoundFinderTests" "$SRC/schema.sql" "$HERE/fixtures/schema_v8.sql" "$HERE/fixtures/schema_v9.sql" "$HERE/fixtures/schema_v10.sql" "$HERE/fixtures/schema_v11.sql" "$HERE/fixtures/schema_v12.sql" "$HERE/fixtures/schema_v13.sql" "$HERE/fixtures/schema_v14.sql" "$HERE/fixtures/schema_v15.sql" "$HERE/fixtures/schema_v16.sql" "$HERE/fixtures/schema_v17.sql" "$HERE/fixtures/schema_v18.sql" "$HERE/fixtures/schema_v19.sql" "$HERE/fixtures/schema_v20.sql" "$HERE/fixtures/schema_v21.sql" "$HERE/fixtures/schema_v22.sql" "$HERE/fixtures/schema_v23.sql" "$HERE/fixtures/schema_v24.sql" "$HERE/fixtures/schema_v25.sql" || status=$?
 rmdir "$HOME/Library/Caches/SoundFinderTests" 2>/dev/null || true
 exit $status
